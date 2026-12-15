@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Test / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# FIRMSTRIKE runtime artifacts
+firmstrike.db
+*.db-journal
+out/
+findings/
+evidence/
+*.gpg.sig
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
