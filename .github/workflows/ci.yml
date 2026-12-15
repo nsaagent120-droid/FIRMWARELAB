@@ -29,7 +29,14 @@ jobs:
         run: mypy src
 
       - name: Pytest
-        run: pytest --cov=firmstrike --cov-report=term-missing
+        run: |
+          set -o pipefail
+          pytest --cov=firmstrike --cov-report=term-missing 2>&1 | tee pytest.log || {
+            # surface every failing test as a GitHub annotation (readable via API)
+            grep -E "^(FAILED|ERROR) " pytest.log | sed 's/^/::error::/' || true
+            tail -n 60 pytest.log >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
 
       - name: Licence audit (golden rule)
         run: python scripts/audit_licenses.py
