@@ -1,0 +1,379 @@
+# FIRMSTRIKE — Demo & Acceptance Log
+
+White-hat firmware/offensive-analysis orchestration. This file records what
+each phase delivered and the acceptance evidence observed locally (offline,
+sandbox tool profile: no binwalk/checksec/trufflehog/gpg by default).
+
+## Phase 0 — scaffold (`v0.1.0`)
+
+- Python package + Typer CLI, licence audit (`scripts/audit_licenses.py`),
+  CI workflow, policy example, README.
+- Acceptance: CLI skeleton commands respond; licence audit PASS.
+
+## Phase 1 — core foundations (`v0.1.1`)
+
+- `PolicyEngine` (fail-closed scope checks, GPG-signed `authorized.yaml`),
+  `AuditLogger` (SHA-256 hash chain + GPG signatures, tamper detection),
+  SQLAlchemy models + Alembic migration `53e0baa6841a`, `EvidenceStore`
+  (content-addressed, re-verified on read), `ToolsWrapper`
+  (licence/mode enforcement, typed `ToolNotFoundError`).
+- CLI: `db init|migrate`, `audit verify|export` are real commands.
+- Acceptance (observed):
+  - `database migrated to revision 53e0baa6841a`
+  - `audit log OK — chain and signatures valid`
+  - tampered row → `chain broken at entry #1` (exit 1)
+  - `evil.com → DENY`, `api.vendor.tld → ALLOW`
+  - **80 passed / 2 skipped (gpg absent), core coverage 88 %**
+
+## Phase 2 — M2 static analysis + M9 reporting (`v0.2-demo`)
+
+### What was built
+
+| Module | Contents |
+| --- | --- |
+| `m2_static/triage.py` | sha256, magic-based kind (cpio/elf/gzip/zip/squashfs/jffs2/ubi/uImage/…), Shannon entropy + block segmentation, strings (binutils or pure-Python fallback), hexdump preview |
+| `m2_static/extract.py` | signature scan → **native cpio-newc extractor**, **native gzip**, squashfs superblock validation (magic + `bytes_used` → honest corruption vs missing-tool warnings), binwalk wrapper (fixed argv, no shell), manual dd-style offsets, raw carve for unknown containers |
+| `m2_static/secrets.py` | 8 regex patterns (PEM key, hardcoded password, API keys, AWS keys, default creds, basic-auth URL, JWT, generic token) → stable `secret_id = sha256(kind:value)[:16]`, **redacted previews only**, optional trufflehog/gitleaks enrichment when installed |
+| `m2_static/checksec.py` | checksec.sh wrapper → **pure-lief fallback**: CANARY / NX / PIE / RELRO / FORTIFY (same five fields), `method` field records which engine answered; non-ELF → `method=unavailable`, never guessed |
+| `m2_static/cve_scan.py` | component inventory (os-release + versioned-binary regex) with grype/syft/cve-bin-tool parsers; without those tools the status stays `components_only` — **never claims "vulnerable" without proof** |
+| `m2_static/file_index.py` | sha256 index of every extracted file, magic-based kind, origin offsets, duplicate detection |
+| `m2_static/baremetal.py` | ESP32/ESP8266 detection (0xE9 image magic + identity strings), firmlens wrapper when present, honest `strings-fallback` otherwise |
+| `m2_static/pipeline.py` | `run_m2()` orchestrates the above, emits `FindingDraft`s (secrets, hardening rules — telnetd/MQTT-anon/PermitRootLogin/ftp/debug —, protection gaps, bare-metal, component inventory), with cross-source dedup |
+| `m9_reporting/sarif.py` | SARIF 2.1.0 export + structural `validate_sarif()` |
+| `m9_reporting/etsi_mapper.py` | **ETSI EN 303 645** — 13 provision groups (5.1–5.13), CWE/kind-based mapping, pass/fail/na matrix, fail-closed on unknown profiles |
+| `m9_reporting/iec62443_mapper.py` | IEC 62443-4-2 SR view (SR 1.1 … SR 7.x), static-observable SRs assessed, others `na` |
+| `m9_reporting/html_report.py` | stdlib-only HTML report (escaped output, ETSI matrix table, evidence section), weasyprint PDF best-effort |
+| `m9_reporting/stix_export.py` | STIX 2.1 bundle with deterministic uuid5 ids |
+| `m9_reporting/licenses_report.py` | licence file discovery + SPDX text hints (GPL/LGPL/Apache/MIT/BSD/MPL/EPL) + copyleft hit list |
+| `core/orchestrator.py` | `run_scan()`: scan row → M2 → findings persisted with `FS-YYYY-NNNN` ids → evidence (firmware + reports) → one audit entry (signed when GPG available, honestly noted otherwise) → HTML/SARIF/STIX reports |
+
+CLI: `firmstrike scan --firmware <image> [--profile etsi-303-645] [--report out]`
+(`--ai` reserved: activates with Phase 4).
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike scan --firmware fixture-firmware.cpio --report reports
+scan f7eb061c-…: 6 finding(s)
+  [    high] FS-2026-0001  Hardcoded secret: hardcoded_password
+  [critical] FS-2026-0002  Hardcoded secret: aws_access_key
+  [  medium] FS-2026-0003  Hardcoded secret: jwt_token
+  [    high] FS-2026-0004  Telnet service enabled
+  [  medium] FS-2026-0005  SSH root login permitted
+  [     low] FS-2026-0006  Binary protections missing: CANARY
+ETSI EN 303 645: 2 provision(s) failing (5.1, 5.6)
+  report[html]: …/report.html
+  report[sarif]: …/report.sarif
+  report[stix]: …/report.stix.json
+  note: evidence …: fixture-firmware.cpio   (+ report.html, report.sarif)
+  note: audit entry skipped (GPG unavailable): …signatures fail closed…
+exit=0
+```
+
+- **≥ 3 planted findings detected** (6 observed, deduplicated) ✓
+- `report.html` + `report.sarif` (+ STIX) written, SARIF validates ✓
+- ETSI matrix fails 5.1 (secrets) and 5.6 (exposed/weak services) ✓
+- raw secrets never appear in reports (redacted previews only) ✓
+- **tests: 123 passed / 2 skipped (gpg absent)**, coverage m2+m9 = **72 %**
+- ruff + ruff format + mypy strict + licence audit + `bash -n` all green ✓
+
+### Honest limitations (by design)
+
+- No GPG in this sandbox → the local-scan audit entry is **skipped with an
+  explicit note** (chain integrity never faked). Network/offensive actions
+  remain fail-closed in `PolicyEngine`.
+- binwalk / unsquashfs / checksec.sh / trufflehog / gitleaks / grype absent →
+  every module falls back to its native implementation or reports
+  `tool unavailable`; component status stays `components_only`.
+- `--ai` runs with AI off until Phase 4 (AIAL).
+
+## Phase 3 — M3 reverse + M6 crypto (`v0.3-crypto`)
+
+### What was built
+
+| Module | Contents |
+| --- | --- |
+| `m3_reverse/arch_detect.py` | lief-based arch/bits/endianness/ABI with a pure ELF-header fallback; malformed headers fall through to the honest reader; `which_tools()` inventory |
+| `m3_reverse/ghidra_headless.py` | `analyzeHeadless` wrapper (fixed argv, registry template when configured), JSON export parser, honest `tool unavailable` when Ghidra is absent, typed `require_headless()` |
+| `m3_reverse/crypto_patterns.py` | AES S-box, MD5/SHA-256 constants, `Salted__`/PGP/age markers, repeated-16-byte-block (ECB/IV-reuse hint, ignores flash fill), long base64 runs — each hit offset-tagged |
+| `m3_reverse/endpoint_extract.py` | URLs, host:port, IPv4(+port) with octet validation and dedup — feeds the policy scope gate |
+| `m3_reverse/flow_trace.py` | Ghidra result when available, else `symbol-flow` from ELF symbol tables (explicitly labelled), else `unavailable` with a note |
+| `m3_reverse/cwe_checker.py` | optional GHSL cwe_checker wrapper + JSON parser; absent → honest skip |
+| `m6_crypto/container_classify.py` | magic classification: openssl-salted / pgp / age / pem / der / raw-entropy (low confidence) / none |
+| `m6_crypto/xor_recover.py` | **DVAR recovery**: `stored[0]=pw[0]` clear, `stored[i]=pw[i]^key[(i-1)%20]`, `1<=L<=12`, space pad; ASCII-material gate + exact re-encrypt verification; typed refusal otherwise |
+| `m6_crypto/kms_extract.py` | PEM private keys, key/keystore files, hardcoded secrets (redacted, 16-hex fingerprints) — material never echoed |
+| `m6_crypto/flash_diff.py` | 2- or 3-way dump diff with contiguous regions + **unstable-read detection** (all three reads disagree → bit rot candidate) |
+| `m6_crypto/decrypt.py` | openssl CLI + `cryptography` lib engines, algorithm/key/IV validation, PKCS#7 check on CBC (wrong keys fail typed), typed `DecryptError`/`ToolNotFoundError` |
+
+CLI: `firmstrike diff --old --new`, `firmstrike crypto recover --firmware [--out]`,
+`firmstrike reverse --firmware [--ghidra]`.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike diff --old old.bin --new new.bin
+diff: 1 region(s) differ
+  0x80 len=16 values=[aa, 55] (stable)
+
+$ firmstrike crypto recover --firmware dvar.bin --out findings1
+xor_recover: key=303132333435363738396162636465666768696a password='adminpw' (L=7)
+
+$ firmstrike crypto recover --firmware blob.bin --out findings2
+xor_recover: not a DVAR blob (no password length in 1..12 re-encrypts …)
+
+$ firmstrike reverse --firmware revapp
+arch: x86_64 (64-bit, little) via lief
+flow: method=symbol-flow, 36 node(s), 3 edge(s)
+  note: symbol-flow only: real call graph requires Ghidra/radare2 …
+```
+
+- **DVAR acceptance**: `encrypt_dvar → recover_key` returns the **exact** 20-byte
+  key and password for L=7, L=12 and the zero-pad variant; random blobs are
+  refused with a typed `XorRecoveryError` (never an unverified guess) ✓
+- 3-way flash diff: identical dumps → `identical`; planted stable change →
+  region `0x64 len=10`; three-way disagreement → `unstable_offsets=[64]` ✓
+- decrypt: CBC roundtrip via openssl **and** cryptography; wrong key fails
+  PKCS#7 validation (deterministic constants) ✓
+- **tests: 174 passed / 2 skipped (gpg)**, coverage m3+m6 = **82 %**
+- ruff + format + mypy strict + licence audit green ✓
+
+### Honest limitations
+
+- Ghidra / cwe_checker / radare2 absent → wrappers report `tool unavailable`
+  (the fake-`analyzeHeadless` test proves the invocation path works end to end).
+- DVAR recovery: structured blobs with a uniform 16-byte tail can mimic the
+  scheme — the recovered password must be sanity-checked by the operator
+  (documented in the module; random data is refused).
+- `reverse` prints a lief stderr warning (`Failed to determine ELF class`)
+  when fed a malformed ELF — detection itself stays honest (`arch: none`).
+
+## Phase 4 — AIAL (`v0.4-aial`)
+
+### What was built
+
+| Component | Contents |
+| --- | --- |
+| `aial/providers.py` | `Provider` ABC + Ollama (local default, free), OpenAI, Anthropic, Custom (OpenAI-compatible) — httpx with **injectable transport** (all tests offline via `httpx.MockTransport`); API keys from env only; typed `AIProviderError` |
+| `aial/router.py` | fallback chain (Ollama → OpenAI → Anthropic), per-provider retries, **hard budget stop**, sanitise + redact before upload, **every attempt logged to `ai_calls`** (status ok/error/skipped/budget, token counts, prompt/response SHA-256) |
+| `aial/budget.py` | USD cap with JSON persistence under FIRMSTRIKE home; per-model price table; local models price at 0; `BudgetExceededError` before any paid call |
+| `aial/sanitizer.py` | 7 injection families (ignore/disregard previous, reveal system prompt, role override, DAN/developer mode, forget instructions, encoded payload) + zero-width stripping; matched spans → `[SANITIZED]` |
+| `aial/redactor.py` | M2-pattern secret detection → `<REDACTED:ID>` placeholders (ids = M2 `secret_id`); in-memory `SecretVault` enables **local roundtrip restore**, never uploaded |
+| `aial/verification_loop.py` | **"AI proposes, engine verifies"**: non-empty claim + no model-filler + citations must exist in the engine registry; only validated hypotheses become findings (`verified: true` in details) |
+| `core/db.py` | `AiCall` extended with `status`/`error` (migration `c842eb5ff43c`) |
+
+CLI: `firmstrike aial providers list`, `aial test <provider/model>`, `aial budget status`.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike aial budget status
+budget: $0.0000 spent of $5.0000 ($5.0000 remaining, 0 call(s), day 2026-12-15)
+
+$ firmstrike aial providers list
+  ollama       qwen2.5-coder:32b        unreachable (local service down)
+  openai       gpt-4o-mini              cloud opt-in — set OPENAI_API_KEY
+  anthropic    claude-haiku             cloud opt-in — set ANTHROPIC_API_KEY
+
+$ firmstrike aial test ollama/qwen2.5-coder:32b   # offline sandbox
+firmstrike aial test: AI provider 'router' failed: all providers failed —
+  ollama: transport error: [Errno 111] Connection refused   (exit 1)
+```
+
+- **Verification-loop acceptance: 10 hypotheses → 2 valid → exactly 2 findings**
+  (4 rejected for unknown/missing evidence, 3 for empty claims, 1 for model
+  filler) — every rejection carries its reasons ✓
+- Redaction roundtrip: `password = hunter99` → `<REDACTED:…>` → restore == original;
+  router test proves the **outbound** prompt contains placeholders + `[SANITIZED]`
+  and never the raw secret ✓
+- Budget: cap reached → `BudgetExceededError` **before** the paid call (no
+  attempt made); state persists across processes ✓
+- `ai_calls` rows: success logs `status=ok` + 12/3 tokens + 64-hex hashes;
+  failure logs `status=error` + error text ✓
+- **tests: 205 passed / 2 skipped (gpg)**, coverage aial = **91 %**
+- ruff + format + mypy strict (62 files) + licence audit green ✓
+
+### Honest limitations
+
+- No live LLM in this sandbox → `aial test` fails with the real transport
+  error (exit 1); provider unit tests use MockTransport, never the network.
+- Local Ollama is probed with a 2 s timeout and reported `unreachable` when
+  down — no simulated responses anywhere.
+
+## Phase 5 — M10 validation (`v0.5-validation`)
+
+### What was built
+
+| Module | Contents |
+| --- | --- |
+| `m10_validation/poc_templates.py` | **9 categories** (buffer-overflow, format-string, command-injection, path-traversal, auth-bypass, weak-crypto, hardcoded-credentials, dos-resource, integer-overflow); every scaffold carries a deterministic **`FIRMSTRIKE-WATERMARK`** bound to the finding id + "AUTHORIZED TESTING ONLY" banner; generated `check(evidence)` runs a real static confirmation |
+| `m10_validation/validator.py` | policy-gated validation in 3 modes: `static` (deterministic local markers), `emulation` (QEMU → honest `tool unavailable` skip), `material` (flashrom/lab → honest skip). Gate: `local.*` → policy decision; `exploitation.*`/`hardware.*` → signed scope + `REQUIRE_CONFIRMATION` needs the operator token. Kill-switch ticked at start + per step; audit entry with honest GPG-skip note |
+| `m10_validation/crash_detector.py` | 9 crash families (SIGSEGV/SIGABRT/SIGILL, kernel oops, assertion, stack-protector, ASan, backtrace, abort trap) + exit-code mapping (139 → segfault); clean logs never crash |
+| `m10_validation/kill_switch.py` | monotonic deadline → typed `KillSwitchError`; manual trip sticky; `require_confirmation` fail-closed (`secrets.compare_digest`); `guard_step` helper |
+| `m10_validation/regression_check.py` | verdict diff vs JSON baseline: `stable`/`new`/`fixed`/`regressed`/`changed`; `has_regression` + save-as-next-baseline |
+
+CLI: `firmstrike validate --finding FS-… [--method static|emulation|material]
+[--evidence PATH] [--poc CATEGORY] [--target scope-target] [--confirm TOKEN]
+[--timeout N]`.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike validate --finding FS-2026-0001 --method static \
+    --evidence ev.bin --poc hardcoded-credentials --out validation
+validate FS-2026-0001 [static]: confirmed
+  reason: WPA PSK assignment present
+  note: audit entry skipped (GPG unavailable): …signatures fail closed…
+  poc: validation/poc/poc-hardcoded-credentials-FS-2026-0001.py
+  report: validation/validation.json
+
+$ firmstrike validate … (2nd run)
+  regression: 1 entry(ies), no regression, 0 fixed
+
+$ firmstrike validate --finding FS-2026-0001 --method emulation --target gw-lab-01
+firmstrike validate: validate/emulation: no confirmation token configured   (exit 1)
+```
+
+- **static**: planted evidence → `confirmed` with reasons; watermark verifies
+  (and rejects wrong finding ids) ✓
+- **regression**: baseline saved on run 1, run 2 classifies `stable` /
+  `no regression` ✓
+- **kill switch**: pre-tripped switch stops validation before the policy gate
+  (test); deadline trip raises typed `KillSwitchError` ✓
+- **confirmation**: emulation/material refuse without/with a wrong token
+  (fail-closed); unsigned scope → `PolicyDeniedError` even with the token ✓
+- crash detector: segfault/ASan/oops/assert recognised, clean logs never ✓
+- **tests: 241 passed / 2 skipped (gpg)**, coverage m10 = **91 %**
+- ruff + format (85 files) + mypy strict (67 files) + licence audit green ✓
+
+## Phase 6 — M11 remediation (`v0.6-remediation`)
+
+### What was built
+
+| Module | Contents |
+| --- | --- |
+| `m11_remediation/strategy_selector.py` | deterministic kind/title → strategy: `rotate_and_remove` / `harden_config` / `crypto_migration` / `rebuild_hardened` / `ota_update` / `disable_service` / honest `manual_review` (no fake generators) |
+| `config_fix.py` | line-level hardening rules (PermitRootLogin, PasswordAuthentication, PermitEmptyPasswords, telnetd, plain FTP) → unified diff + `.fixed`; `generate_key_rotation` redacts `password=/psk=/secret=` literals into `<ROTATE_IN_VAULT:…>`; **refuses to emit empty fixes** |
+| `crypto_migration.py` | weak-primitive detection (md5/sha1/des/3des/rc4/ecb) → Markdown migration plan with replacements + verification steps |
+| `ota_checklist.py` | signed-OTA checklist: key rotation, signature verify, anti-rollback counter, A/B atomicity, failure path |
+| `binary_patch.py` | lief: clears `PF_X` on `PT_GNU_STACK` (NX), idempotent, honest notes for non-ELF / missing segment / missing tool (`ToolNotFoundError`) |
+| `sandbox_build.py` | `gcc/clang -Wall -Wextra -Werror` build in a throwaway dir → `verified` with compiler log; no compiler → `available=False` (never a fake pass) |
+| `regression_runner.py` | shell-free, timeout-bounded checks (`true/false/sleep/missing-tool` all classified) |
+| `rollback_plan.py` | SHA-256-verified backups, JSON rollback plan, `rollback()` refuses tampered/truncated backups (`EvidenceIntegrityError`) |
+
+CLI: `firmstrike remediate --finding FS-… [--auto] [--verify] [--out DIR]`
+— policy-gated on `local.remediate` (fail-closed), records a `Remediation`
+row with honest `build_verified` flags.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike remediate --finding FS-2026-0001 --out remediation
+  patch: remediation/FS-2026-0001/sshd_config.patch (2 line(s), password auth disabled in favour of keys (CWE-521))
+remediate FS-2026-0001: strategy=harden_config (risk=high) — insecure configuration lines: …
+
+$ firmstrike remediate --finding FS-2026-0001 --auto --verify --out remediation
+  auto: applied fix to /…/sshd_config
+  rollback: remediation/FS-2026-0001/rollback.json
+  verify: hardened-config-check=PASS
+
+$ cat /…/sshd_config          # exactly the original 3 lines, hardened
+PermitRootLogin no
+PasswordAuthentication no
+HostKey /etc/ssh/ssh_host_rsa_key
+```
+
+- `--auto` rewrites **only the file's own content** (description/path never
+  leak into the patched file) with a SHA-256 backup + `rollback.json` ✓
+- policy DENY on `local.remediate` → exit 1 with the typed denial ✓
+- `rollback()` restores bit-exact originals; tampered backup → typed
+  `EvidenceIntegrityError` (test) ✓
+- binary patch: executable-stack ELF → `cleared PF_X`, second pass no-op ✓
+- **tests: 273 passed / 3 skipped (gpg + install)**, coverage m11 = **98 %**
+- ruff + format (94 files) + mypy strict (75 files) + licence audit green ✓
+
+## Phase 7 — M12 attack planning (`v0.7-attack`)
+
+### What was built
+
+| Module | Contents |
+| --- | --- |
+| `m12_attack_planning/planner.py` | deterministic stage plans: scope → static → emulation → report (+ kind extras: exfil_detect / service_probe / config_audit); every stage carries its `policy_action`, tool, `offline_capable` and `requires_confirmation` flags; estimate + risks + honest warnings; JSON save |
+| `chain.py` | prerequisite-ordered exploit chains (rank: secret → weak_config → exposed_service → vuln → auth_bypass → rce); missing prerequisites surface as **blockers** — a chain is never "complete" by accident (empty chain ≠ complete) |
+| `payload.py` | 4 **inert** proof payloads (marker, read_only_probe, watermark_check, config_assert) — no shell/exec/socket anywhere; every template carries the M10 `FIRMSTRIKE-WATERMARK` bound to the finding id; unknown categories → typed refusal |
+| `timing.py` | test-window schedules: `next_window()` skips restricted windows, returns open/upcoming ones, **fails closed to `None`**; `parse_windows` rejects malformed/naive/inverted schedules with typed `ValueError`s |
+
+CLI: `firmstrike attack --target <scope-id> --firmware FW --scope authorized.yaml
+[--confirm TOK] [--windows schedule.json] [--out DIR]` — **planning only**:
+fail-closed scope verification first (signature + expiry + GPG), then the
+`exploitation.plan_attack` policy gate (REQUIRE_CONFIRMATION needs the
+operator token, `hmac.compare_digest` against `FIRMSTRIKE_CONFIRM_TOKEN`),
+then a real offline static scan feeds the plan + chain artefacts.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike attack --target gw-lab-01 --firmware fw.cpio --scope unsigned.yaml
+firmstrike attack: scope rejected — scope file is not signed (missing <authorized>.yaml.sig)   (exit 1)
+```
+
+- full happy path proven by the test suite: FakeSigner-verified scope +
+  token → real `run_scan` of a fixture firmware → `attack-plan.json`
+  (scope stage first, ≥3 offline stages) + `exploit-chain.json` +
+  "next allowed window: 2099-03-03…" ✓
+- wrong/missing confirmation token → `confirmation refused` (fail-closed,
+  `hmac.compare_digest`, no env secret → refused) ✓
+- chain blockers: `rce` without `auth_bypass` → incomplete + blocker id ✓
+- payload inertness test: no `os.system`/`subprocess`/`exec(`/`socket` in
+  templates; watermark verifies both directions ✓
+- **tests: 298 passed / 3 skipped**, coverage m12 = **96 %**
+- ruff + format (100 files) + mypy strict (80 files) + licence audit green ✓
+
+## Phase 8 — Documentation & distribution (`v0.8-docs`)
+
+- **README.md** réécrit : statut Phases 0–7, avertissement légal complet
+  (scope signé + politique + audit + jeton de confirmation), table des
+  10 commandes avec leur module, garde-fous permanents, section
+  « comportement honnête des outils absents », dev battery, architecture
+  à jour (placeholders m1/m4/m5/m7/m8 signalés tels quels).
+- **docs/TOOLS.md** : matrice outil → module → comportement si absent
+  (gpg/binwalk/ghidra/cwe-checker/qemu/flashrom/gcc/lief/httpx/docker) —
+  la règle « absent ⇒ état explicite, jamais de faux résultat ».
+- **Dockerfile** + **.dockerignore** : `python:3.11-slim` +
+  `build-essential` + `gnupg`, `pip install .`, `FIRMSTRIKE_HOME=/data`,
+  entrypoint `firmstrike`. *Limite honnête : pas de démon Docker dans le
+  bac à sable — image non buildée ici, build local recommandé.*
+
+### Batterie finale (Phase 8)
+
+```
+ruff check            All checks passed!
+ruff format --check   100 files already formatted
+mypy src              Success: no issues found in 80 source files
+audit_licenses        RESULT: PASS — no licence violations.
+bash -n               OK
+pytest                298 passed, 2 skipped (gpg ×2)
+couverture globale    83 %  (m11 98 %, m12 96 %, aial 91 %, m10 91 %,
+                             m3+m6 82 %, m2+m9 72 %)
+```
+
+### Récapitulatif des tags
+
+> **Note d'historique (2026-12-15)** : le workspace a été re-cloné en
+> cours de session après la Phase 8 — les commits et tags d'origine ont
+> été perdus côté git (le working tree, lui, était intact). L'historique
+> a été **reconstruit en un commit consolidé** contenant l'intégralité des
+> Phases 0–8, puis re-taggué. Les SHA d'origine listés ci-dessous sont
+> conservés comme référence documentaire ; l'arbre effectif est le commit
+> de reconstruction.
+
+| Tag | SHA d'origine | Contenu |
+| --- | --- | --- |
+| `v0.1.0` | `6b084a3` (perdu) | Phase 0 bootstrap + core |
+| `v0.1.1` | `2c5d05d` (perdu) | Phase 1 db/audit/policy/tools |
+| `v0.2-demo` | `e2a8333` (perdu) | Phase 2 scan + reporting |
+| `v0.3-crypto` | `b9f15c6` (perdu) | Phase 3 reverse/diff/crypto |
+| `v0.4-aial` | `828ce37` (perdu) | Phase 4 boucle IA vérifiée |
+| `v0.5-validation` | `4062969` (perdu) | Phase 5 M10 validation |
+| `v0.6-remediation` | `1325cbd` (perdu) | Phase 6 M11 remédiation |
+| `v0.7-attack` | `156dacd` (perdu) | Phase 7 M12 planification |
+| `v0.8-docs` | `e219813` (perdu) | Phase 8 docs + Dockerfile |

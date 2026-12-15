@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  quality:
+    name: ruff + mypy + pytest + licence audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: pip install -e ".[dev,all]"
+
+      - name: Ruff (lint)
+        run: ruff check .
+
+      - name: Ruff (format)
+        run: ruff format --check .
+
+      - name: Mypy --strict (core/ + aial/ + rest of src)
+        run: mypy src
+
+      - name: Pytest
+        run: |
+          set -o pipefail
+          pytest --cov=firmstrike --cov-report=term-missing 2>&1 | tee pytest.log || {
+            # surface every failing test as a GitHub annotation (readable via API)
+            grep -E "^(FAILED|ERROR) " pytest.log | sed 's/^/::error::/' || true
+            tail -n 60 pytest.log >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
+      - name: Licence audit (golden rule)
+        run: python scripts/audit_licenses.py
+
+      - name: Tool registry check (shell syntax)
+        run: bash -n scripts/install_tools.sh

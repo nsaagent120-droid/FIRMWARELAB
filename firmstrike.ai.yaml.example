@@ -1,0 +1,78 @@
+# FIRMSTRIKE — configuration AIAL (couche IA)
+# --------------------------------------------
+# Copie : cp firmstrike.ai.yaml.example firmstrike.ai.yaml
+#
+# Local-first NON NÉGOCIABLE :
+#   - Ollama/vLLM par défaut, cloud en opt-in explicite,
+#   - redact_before_upload: true par défaut (secrets <REDACTED:SECRET_ID>),
+#   - ai_secret_upload: false par défaut,
+#   - chaque appel est tracé dans `ai_calls` (provider, model, tokens,
+#     cost, redacted, prompt_hash, response_hash).
+
+version: 1
+
+default_provider: ollama
+redact_before_upload: true
+ai_secret_upload: false        # true requiert --allow-secret-upload explicite
+
+providers:
+  ollama:
+    enabled: true
+    cloud: false
+    base_url: http://localhost:11434
+    default_model: qwen2.5-coder:32b
+    timeout_seconds: 120
+
+  openai:
+    enabled: false             # opt-in explicite
+    cloud: true
+    api_key_env: OPENAI_API_KEY
+    default_model: gpt-4.1
+    requires_redaction_ack: true
+
+  anthropic:
+    enabled: false             # opt-in explicite
+    cloud: true
+    api_key_env: ANTHROPIC_API_KEY
+    default_model: claude-sonnet-4-5
+    requires_redaction_ack: true
+
+  custom:
+    enabled: false             # vLLM, LiteLLM, tout endpoint OpenAI-compatible
+    cloud: false
+    base_url: http://localhost:8000/v1
+    api_key_env: FIRMSTRIKE_CUSTOM_API_KEY
+    default_model: qwen2.5-coder:32b
+
+routing:
+  # Tâche -> provider/model ; fallback chain en cascade si indisponible.
+  tasks:
+    summarize: ollama/qwen2.5-coder:32b
+    hypothesis: ollama/qwen2.5-coder:32b
+    report_draft: ollama/qwen2.5-coder:32b
+  fallback_chain:
+    summarize: [ollama/qwen2.5-coder:32b, custom/qwen2.5-coder:32b]
+
+budget:
+  max_usd_per_scan: 1.0
+  max_iterations_per_finding: 3
+  on_exceeded: stop             # stop | deny_new_calls
+  cost_table:                   # USD par 1M tokens (mettre à jour)
+    ollama/*: 0.0
+
+retry:
+  max_attempts: 3
+  backoff_seconds: 2
+
+sanitizer:
+  block_patterns:
+    - "ignore previous"
+    - "ignore all previous"
+    - "system:"
+    - "disregard"
+    - "new instructions"
+  refuse_out_of_scope_actions: true
+
+logging:
+  log_ai_calls: true
+  store_full_prompts: false     # metadata + hash uniquement
