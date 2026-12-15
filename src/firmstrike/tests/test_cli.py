@@ -49,11 +49,18 @@ def test_no_args_shows_help() -> None:
     assert "Usage" in result.output or "usage" in result.output
 
 
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI colour codes (CI terminals colourise typer errors)."""
+    import re
+
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
 def test_scan_requires_firmware_option() -> None:
     """`scan` without --firmware fails with a usage error (exit 2)."""
     result = runner.invoke(app, ["scan"])
     assert result.exit_code == 2
-    assert "--firmware" in result.output
+    assert "--firmware" in _strip_ansi(result.output)
 
 
 def test_scan_missing_firmware_exits_nonzero(tmp_path) -> None:

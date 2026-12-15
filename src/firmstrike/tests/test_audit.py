@@ -168,7 +168,18 @@ def test_gpg_roundtrip_and_full_chain(tmp_path: Path) -> None:
     payload = b"chain-integrity-payload"
     signature = provider.sign(payload)
     assert provider.verify(payload, signature)
-    assert not provider.verify(payload, signature[:-4] + b"XXXX")
+    # Corrupt a real base64 BODY line: gpg 2.4 accepts a mangled armor
+    # END line when body + CRC are intact, so the footer is not enough.
+    import re as _re
+
+    lines = signature.decode("ascii").splitlines(keepends=True)
+    body_index = next(
+        i for i, line in enumerate(lines) if _re.fullmatch(r"[A-Za-z0-9+/]{20,}=*\n?", line)
+    )
+    body_line = lines[body_index]
+    lines[body_index] = ("B" if body_line[0] != "B" else "A") + body_line[1:]
+    tampered = "".join(lines).encode("ascii")
+    assert not provider.verify(payload, tampered)
 
     logger = _logger(tmp_path, provider)
     logger.log("network.request", "api.vendor.tld", "ALLOW", "in scope")
