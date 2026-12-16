@@ -145,6 +145,13 @@ def run_scan(
     )
     outcome.report_paths["stix"] = str(stix_path)
 
+    # Stable-key findings.json — the regression baseline format (M13)
+    from firmstrike.modules.m13_release import findings_from_scan, save_baseline
+
+    baseline_path = reports / "findings.json"
+    save_baseline(findings_from_scan(outcome.findings), baseline_path, firmware=str(firmware))
+    outcome.report_paths["findings"] = str(baseline_path)
+
     triage = artifacts.triage
     context = ReportContext(
         firmware=str(firmware),

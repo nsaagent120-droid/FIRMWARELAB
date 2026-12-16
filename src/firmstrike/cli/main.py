@@ -94,8 +94,11 @@ def scan(
         typer.echo(f"firmstrike scan: firmware not found: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"scan {outcome.scan_id}: {outcome.finding_count} finding(s)")
+    from firmstrike.core import lifecycle as lifecycle_mod
+
     for finding_id, draft in outcome.findings:
         typer.echo(f"  [{draft.severity:>8}] {finding_id}  {draft.title}")
+        lifecycle_mod.record(finding_id, "detected", detail=draft.title)
     if outcome.matrix is not None:
         failed = outcome.matrix.failed
         typer.echo(
@@ -543,6 +546,14 @@ def remediate(
             rollback_path = str(rb_plan.save(out_dir / "rollback.json"))
             typer.echo(f"  auto: applied fix to {target_file}")
             typer.echo(f"  rollback: {rollback_path}")
+            from firmstrike.core import lifecycle as _lc
+
+            _lc.record(
+                finding,
+                "patched",
+                detail=f"{applied_fix.changed_lines} line(s) hardened",
+                artifact=rollback_path,
+            )
         elif auto:
             notes.append("auto: no in-place file fix applicable — nothing modified")
 
@@ -746,6 +757,20 @@ def validate(
         )
     regression.save(baseline_path)
 
+    # lifecycle: validation outcomes become dossier events
+    from firmstrike.core import lifecycle as _lc
+
+    if report.confirmed:
+        _lc.record(
+            finding,
+            "proven",
+            detail=f"{method} validation confirmed",
+            artifact=str(report_path),
+            watermark=report.watermarked_poc,
+        )
+    elif report.verdict == "refuted":
+        _lc.record(finding, "refuted", detail=f"{method} validation refuted")
+
 
 app.add_typer(aial_app, name="aial")
 aial_app.add_typer(providers_app, name="providers")
@@ -851,6 +876,159 @@ def aial_budget_status() -> None:
 
 
 app.add_typer(audit_app, name="audit")
+
+
+@app.command()
+def regress(
+    baseline: Annotated[
+        Path, typer.Option("--baseline", help="Committed findings.json to compare against.")
+    ],
+    firmware: Annotated[Path, typer.Option("--firmware", "-f", help="Firmware to scan.")],
+    report: Annotated[
+        Path, typer.Option("--report", help="Report/regression output directory.")
+    ] = Path("out"),
+    fail_on: Annotated[
+        str,
+        typer.Option("--fail-on", help="Comma list: new,regressed,fixed."),
+    ] = "new,regressed",
+) -> None:
+    """Security regression gate for CI (M13): exit 1 on regression."""
+    from firmstrike.core import lifecycle as lifecycle_mod
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.core.orchestrator import run_scan
+    from firmstrike.modules.m13_release import (
+        RegressionGate,
+        compare_finding_sets,
+        findings_from_scan,
+        load_baseline,
+    )
+
+    try:
+        base_records = load_baseline(baseline)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike regress: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    try:
+        outcome = run_scan(firmware, report_dir=report / "scan")
+    except (FirmstrikeError, FileNotFoundError) as exc:
+        typer.echo(f"firmstrike regress: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    current = findings_from_scan(outcome.findings)
+    fail_tuple = tuple(
+        item.strip() for item in fail_on.split(",") if item.strip() in {"new", "regressed", "fixed"}
+    )
+    gate = RegressionGate(delta=compare_finding_sets(base_records, current), fail_on=fail_tuple)
+    report.mkdir(parents=True, exist_ok=True)
+    regression_path = report / "regression.json"
+    regression_path.write_text(
+        __import__("json").dumps(gate.as_dict(), indent=2) + "\n", encoding="utf-8"
+    )
+
+    # lifecycle hooks: fixes/regressions become dossier events
+    for record in gate.delta.fixed:
+        if record.finding_id:
+            lifecycle_mod.record(record.finding_id, "fixed", detail=f"fixed in {firmware.name}")
+    for base_rec, cur_rec in gate.delta.severity_up:
+        if cur_rec.finding_id:
+            lifecycle_mod.record(
+                cur_rec.finding_id,
+                "regressed",
+                detail=f"severity {base_rec.severity} -> {cur_rec.severity}",
+            )
+
+    typer.echo(f"regress vs {baseline}: {gate.summary()}")
+    typer.echo(f"  report: {regression_path}")
+    if gate.failed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def delta(
+    baseline: Annotated[
+        Path, typer.Option("--baseline", help="findings.json of the previous release.")
+    ],
+    current: Annotated[Path, typer.Option("--current", help="findings.json of the new release.")],
+    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path("out"),
+) -> None:
+    """OTA release delta: what did this update fix or break? (M13)."""
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m13_release.delta import (
+        build_delta,
+        load_findings_json,
+        render_markdown,
+    )
+
+    try:
+        base_records = load_findings_json(baseline)
+        cur_records = load_findings_json(current)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike delta: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    release_delta = build_delta(base_records, cur_records)
+    out.mkdir(parents=True, exist_ok=True)
+    json_path = release_delta.save(out / "ota-delta.json")
+    md_path = out / "ota-delta.md"
+    md_path.write_text(
+        render_markdown(release_delta, baseline_label=str(baseline), current_label=str(current)),
+        encoding="utf-8",
+    )
+    verdict = "IMPROVED" if release_delta.improved else "NOT IMPROVED"
+    typer.echo(
+        f"delta: fixed={len(release_delta.fixed)} new={len(release_delta.new)} "
+        f"severity_up={len(release_delta.severity_up)} "
+        f"unchanged={release_delta.unchanged_count} -> {verdict}"
+    )
+    for record in release_delta.new:
+        typer.echo(f"  new [{record.severity}] {record.title}")
+    typer.echo(f"  report: {json_path}")
+    typer.echo(f"  notes: {md_path}")
+
+
+@app.command()
+def dossier(
+    finding: Annotated[str, typer.Option("--finding", help="Finding id, e.g. FS-2026-0001.")],
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Also write the dossier JSON here.")
+    ] = None,
+) -> None:
+    """Security dossier: complete lifecycle of one finding (M13)."""
+    from firmstrike.core import lifecycle as lifecycle_mod
+    from firmstrike.core.db import Finding, create_default_engine, init_db, make_session_factory
+
+    lifecycle = lifecycle_mod.FindingLifecycle.load(finding)
+    engine = create_default_engine()
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        row = session.get(Finding, finding)
+        row_dict: dict[str, object] | None = (
+            {
+                "id": row.id,
+                "kind": row.kind,
+                "severity": row.severity,
+                "title": row.title,
+                "status": row.status,
+            }
+            if row is not None
+            else None
+        )
+    if row_dict is None and not lifecycle.events:
+        typer.echo(f"firmstrike dossier: finding {finding} not found", err=True)
+        raise typer.Exit(code=1)
+
+    payload = lifecycle.dossier(finding=row_dict)
+    typer.echo(f"dossier {finding}: phase={lifecycle.current} proven={lifecycle.proven}")
+    if row_dict is not None:
+        typer.echo(f"  finding: [{row_dict['severity']}] {row_dict['title']} ({row_dict['kind']})")
+    if not lifecycle.events:
+        typer.echo("  note: no lifecycle events recorded yet")
+    for event in lifecycle.events:
+        extra = f" -> {event.artifact}" if event.artifact else ""
+        typer.echo(f"  {event.at}  {event.phase}: {event.detail}{extra}")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(__import__("json").dumps(payload, indent=2) + "\n", encoding="utf-8")
+        typer.echo(f"  dossier: {out}")
 
 
 @audit_app.command("verify")

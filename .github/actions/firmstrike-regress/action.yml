@@ -1,0 +1,30 @@
+name: "FIRMSTRIKE security regression gate"
+description: >
+  Scan a firmware image and fail the build when security regresses
+  against a committed findings.json baseline (new finding or severity
+  increase). Never passes silently on a broken baseline (fail-closed).
+inputs:
+  baseline:
+    description: "Path to the committed baseline findings.json"
+    required: true
+  firmware:
+    description: "Path to the firmware image to scan"
+    required: true
+  fail-on:
+    description: "Comma list of conditions that fail the gate: new,regressed,fixed"
+    required: false
+    default: "new,regressed"
+runs:
+  using: "composite"
+  steps:
+    - name: Install FIRMSTRIKE
+      shell: bash
+      run: pip install -e ".[dev]"
+    - name: Security regression gate
+      shell: bash
+      run: >
+        firmstrike regress
+        --baseline "${{ inputs.baseline }}"
+        --firmware "${{ inputs.firmware }}"
+        --report out/regress
+        --fail-on "${{ inputs.fail-on }}"
