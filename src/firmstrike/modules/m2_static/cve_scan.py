@@ -85,14 +85,27 @@ def _parse_os_release(text: str, source: str) -> list[Component]:
 
 
 def extract_components(root: Path, *, max_files: int = 3000) -> list[Component]:
-    """Walk an extracted rootfs and collect component/version pairs."""
+    """Walk an extracted rootfs and collect component/version pairs.
+
+    Handles both a plain rootfs root and the pipeline layout where
+    archives land in ``<root>/extracted/<archive>/…`` (nested roots).
+    """
     components: dict[tuple[str, str], Component] = {}
     scanned = 0
-    for rel in _KNOWN_COMPONENT_FILES:
-        path = root / rel
-        if path.is_file():
-            for comp in _parse_os_release(path.read_text(errors="replace"), rel):
-                components.setdefault(comp.key(), comp)
+    bases: list[Path] = [root]
+    # layout A: <root>/extracted/<archive>/etc/…   (pipeline work dir)
+    # layout B: <root>/<archive>/etc/…             (search root = extracted/)
+    for candidate in (root / "extracted", root):
+        if candidate.is_dir():
+            bases.extend(sorted(child for child in candidate.iterdir() if child.is_dir()))
+    # de-duplicate while preserving order
+    bases = list(dict.fromkeys(bases))
+    for base in bases:
+        for rel in _KNOWN_COMPONENT_FILES:
+            path = base / rel
+            if path.is_file():
+                for comp in _parse_os_release(path.read_text(errors="replace"), rel):
+                    components.setdefault(comp.key(), comp)
     for path in sorted(root.rglob("*")):
         if not path.is_file() or scanned >= max_files:
             continue

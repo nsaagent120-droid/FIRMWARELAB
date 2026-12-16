@@ -47,6 +47,9 @@ class VerificationReport:
 
     outcomes: list[VerifyOutcome] = field(default_factory=list)
     hypotheses: dict[str, Hypothesis] = field(default_factory=dict)
+    # Phase 10 provenance: adversarial critiques + ids the critic dropped
+    critiques: list[dict[str, object]] = field(default_factory=list)
+    dropped: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def valid_ids(self) -> list[str]:
@@ -156,6 +159,9 @@ def to_findings(report: VerificationReport, *, module: str = "aial") -> list[Fin
                     "cites": list(hypothesis.cites),
                     "source": hypothesis.source,
                     "verified": True,
+                    "claim_sha256": __import__("hashlib")
+                    .sha256(hypothesis.claim.encode("utf-8"))
+                    .hexdigest(),
                 },
             )
         )
@@ -168,10 +174,34 @@ def run_verification_loop(
     registry: Iterable[str] | None = None,
     extra_verifiers: Iterable[Verifier] = (),
     module: str = "aial",
+    use_critic: bool = False,
 ) -> tuple[VerificationReport, list[FindingDraft]]:
-    """Full loop: verify → only valid hypotheses become findings."""
+    """Full loop: (critic) → verify → only valid hypotheses become findings.
+
+    With ``use_critic=True`` the adversarial filter runs first: hypotheses
+    with injection residue, placeholders, unfalsifiable absolutism or
+    unknown citations are dropped *before* verification, and the full
+    critique batch is kept on the report as provenance.
+    """
+    items = list(hypotheses)
+    batch = None
+    if use_critic:
+        from firmstrike.aial.adversary import run_adversarial_filter
+
+        items, batch = run_adversarial_filter(items, registry=registry)
+
     verifiers: list[Verifier] = list(DEFAULT_VERIFIERS) + list(extra_verifiers)
     if registry is not None:
         verifiers.append(verifier_cites_registry(registry))
-    report = verify_all(hypotheses, verifiers)
-    return report, to_findings(report, module=module)
+    report = verify_all(items, verifiers)
+    findings = to_findings(report, module=module)
+
+    if batch is not None:
+        report.critiques = [c.as_dict() for c in batch.critiques]
+        report.dropped = {k: list(v) for k, v in batch.dropped.items()}
+        hash_by_id = {c.hypothesis_id: c.prompt_hash for c in batch.critiques}
+        for draft in findings:
+            hid = str(draft.details.get("hypothesis_id", ""))
+            draft.details["critic_survived"] = True
+            draft.details["critic_prompt_hash"] = hash_by_id.get(hid, "")
+    return report, findings
