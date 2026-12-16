@@ -377,3 +377,47 @@ couverture globale    83 %  (m11 98 %, m12 96 %, aial 91 %, m10 91 %,
 | `v0.6-remediation` | `1325cbd` (perdu) | Phase 6 M11 remédiation |
 | `v0.7-attack` | `156dacd` (perdu) | Phase 7 M12 planification |
 | `v0.8-docs` | `e219813` (perdu) | Phase 8 docs + Dockerfile |
+
+## Phase 9 — Release gates & lifecycle (`v0.9-lifecycle`)
+
+### What was built (Features 1–3 of the roadmap)
+
+| Component | Contents |
+| --- | --- |
+| `core/lifecycle.py` | **Finding Lifecycle Graph** : événements typés (`detected → proven → refuted → patched → fixed → regressed → disclosed → ota_verified`), JSON persisté par finding, plafond 500 événements (fail-closed), `dossier()` = finding + histoire complète + artefacts/watermarks |
+| `m13_release/regress.py` | **stable keys** (`sha256(kind\|title\|cwe\|cve\|component\|secret_id)[:16]`) — les ids de session changent, les identités non ; `compare_finding_sets` (new/fixed/unchanged/severity-up/down) ; `RegressionGate` piloté par `--fail-on` ; baseline **fail-closed** (absente/corrompue/version inconnue → erreur typée, jamais un gate qui passe par accident) |
+| `m13_release/delta.py` | **Delta OTA** : fixes/nouveautés/sévérités + détection **downgrade de composants** (cartes de versions), verdict `IMPROVED`/`NOT IMPROVED`, rapports `ota-delta.json` + `.md` |
+| `findings.json` | écrit par chaque `scan` — le format de baseline standard |
+| `.github/actions/firmstrike-regress` | **GitHub Action composite** : `pip install` + gate — une ligne dans la CI de n'importe quel éditeur firmware |
+| Hooks lifecycle | `scan` → `detected` · `validate` → `proven`/`refuted` · `remediate --auto` → `patched` · `regress` → `fixed`/`regressed` |
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike regress --baseline r1/findings.json --firmware fw-1.0.cpio
+regress vs …: ok: 0 new, 0 fixed, 0 severity-up, 0 severity-down, 1 unchanged   (exit 0)
+
+$ firmstrike regress --baseline r1/findings.json --firmware fw-1.1.cpio
+regress vs …: REGRESSION: 2 new, 1 fixed, …                                    (exit 1)
+
+$ firmstrike delta --baseline r1/findings.json --current r2/findings.json
+delta: fixed=1 new=2 severity_up=0 unchanged=0 -> NOT IMPROVED
+  new [high] Telnet service enabled
+  report: out/ota-delta.json   notes: out/ota-delta.md
+
+$ firmstrike scan --firmware fw-1.0.cpio        # hook detected
+$ firmstrike validate --finding FS-2026-0005 --method static --evidence ev.bin
+validate FS-2026-0005 [static]: confirmed
+$ firmstrike dossier --finding FS-2026-0005
+dossier FS-2026-0005: phase=proven proven=True
+  finding: [high] Hardcoded secret: hardcoded_password (secret)
+  2026-12-16T14:15:34+00:00  detected: Hardcoded secret: hardcoded_password
+  2026-12-16T14:15:35+00:00  proven: static validation confirmed -> …/validation.json
+```
+
+- CI gate : même release → `ok` ; release avec secret nouveau + telnetd → **REGRESSION exit 1** ✓
+- baseline absente → `baseline not found` **exit 1** (le gate ne passe jamais « par accident ») ✓
+- 2 secrets de valeurs différentes → 2 clés stables distinctes (via `secret_id`) ✓
+- downgrade composant (openssl 3.0.2 → 2.8.0) → `direction: downgrade` dans le delta ✓
+- **tests : 320 passed / 2 skipped**, couverture m13 = **91 %**, lifecycle = **99 %**
+- ruff + format (105 fichiers) + mypy strict (84 fichiers) + licence audit verts ✓
