@@ -879,6 +879,138 @@ app.add_typer(audit_app, name="audit")
 
 
 @app.command()
+def attest(
+    out: Annotated[Path | None, typer.Option("--out", help="Write attestation JSON here.")] = None,
+) -> None:
+    """Machine-readable honesty attestation of tool availability (M14)."""
+    from firmstrike.core import attestation as attestation_mod
+
+    attestations = attestation_mod.environment_attestation()
+    report = attestation_mod.build_report(attestations, context="environment")
+    typer.echo(f"attestation: verdict={report['verdict']}")
+    for entry in report["attestations"]:
+        marker = "ok " if entry["status"] == "ran" else "MISSING"
+        typer.echo(f"  [{marker}] {entry['tool']}: {entry['reason']}")
+    if report["missing"]:
+        typer.echo(f"  impact: {', '.join(report['missing'])} absent — conclusions degraded")
+    if out is not None:
+        path = attestation_mod.save_report(report, out)
+        typer.echo(f"  report: {path}")
+
+
+@app.command()
+def sbom(
+    firmware: Annotated[Path, typer.Option("--firmware", "-f", help="Firmware image.")],
+    kev: Annotated[Path | None, typer.Option("--kev", help="Local CISA KEV JSON snapshot.")] = None,
+    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path("out"),
+) -> None:
+    """Generate a CycloneDX SBOM (+ optional KEV enrichment) (M14)."""
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.core.orchestrator import run_scan
+    from firmstrike.modules.m2_static.sbom import build_sbom, load_kev, save_sbom
+
+    kev_catalog = None
+    if kev is not None:
+        try:
+            kev_catalog = load_kev(kev)
+        except ConfigurationError as exc:
+            typer.echo(f"firmstrike sbom: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    try:
+        outcome = run_scan(firmware, report_dir=out / "scan")
+    except (FirmstrikeError, FileNotFoundError) as exc:
+        typer.echo(f"firmstrike sbom: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    artifacts = outcome.artifacts
+    if artifacts is None:
+        typer.echo("firmstrike sbom: no scan artifacts — cannot build inventory", err=True)
+        raise typer.Exit(code=1)
+    sbom_payload = build_sbom(
+        artifacts.components.components,
+        firmware=str(firmware),
+        cves=artifacts.components.cves,
+        kev=kev_catalog,
+    )
+    path = save_sbom(sbom_payload, out / "sbom.json")
+    typer.echo(
+        f"sbom: {len(sbom_payload['components'])} component(s), "
+        f"{len(sbom_payload['vulnerabilities'])} CVE record(s)"
+    )
+    kev_state = sbom_payload["kev"]
+    if kev_state == "not_loaded":
+        typer.echo("  kev: not_loaded (pass --kev catalog.json for exploited-CVE flags)")
+    else:
+        typer.echo(
+            f"  kev: {kev_state['catalog_size']} catalogued — "
+            f"{len(sbom_payload['known_exploited'])} known-exploited hit(s)"
+        )
+        for cve_id in sbom_payload["known_exploited"]:
+            typer.echo(f"    KEV {cve_id}")
+    typer.echo(f"  report: {path}")
+
+
+@app.command()
+def advisory(
+    finding: Annotated[str, typer.Option("--finding", help="Finding id, e.g. FS-2026-0001.")],
+    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path("out"),
+    kev: Annotated[bool, typer.Option("--kev", help="Flag this CVE as known-exploited.")] = False,
+) -> None:
+    """Draft a disclosure-ready advisory for one finding (M14)."""
+    from firmstrike.core import attestation as attestation_mod
+    from firmstrike.core import lifecycle as lifecycle_mod
+    from firmstrike.core.db import Finding, create_default_engine, init_db, make_session_factory
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m9_reporting.advisory import build_advisory
+    from firmstrike.modules.m11_remediation.strategy_selector import select_strategy
+
+    engine = create_default_engine()
+    init_db(engine)
+    with make_session_factory(engine)() as session:
+        row = session.get(Finding, finding)
+        if row is None:
+            typer.echo(f"firmstrike advisory: finding {finding} not found", err=True)
+            raise typer.Exit(code=1)
+        row_dict: dict[str, object] = {
+            "id": row.id,
+            "kind": row.kind,
+            "severity": row.severity,
+            "title": row.title,
+            "description": row.description,
+            "details": row.details or {},
+        }
+    lifecycle = lifecycle_mod.FindingLifecycle.load(finding)
+    strategy = select_strategy(
+        kind=row_dict["kind"] if isinstance(row_dict["kind"], str) else "generic",
+        title=str(row_dict["title"]),
+        severity=str(row_dict["severity"]),
+        description=str(row_dict.get("description", "")),
+    )
+    env_report = attestation_mod.build_report(
+        attestation_mod.environment_attestation(), context=f"advisory {finding}"
+    )
+    try:
+        draft = build_advisory(
+            row_dict,
+            lifecycle=lifecycle,
+            strategy=strategy.strategy,
+            remediation=strategy.rationale,
+            kev=kev,
+            attestations=list(env_report["attestations"]),
+        )
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike advisory: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    path = draft.save(out)
+    attestation_mod.save_report(env_report, out / "attestation.json")
+    typer.echo(
+        f"advisory {finding}: severity={draft.severity} proven={draft.proven} "
+        f"strategy={draft.strategy}"
+    )
+    typer.echo(f"  written: {path}")
+    typer.echo(f"  attestation: {out / 'attestation.json'} ({env_report['verdict']})")
+
+
+@app.command()
 def regress(
     baseline: Annotated[
         Path, typer.Option("--baseline", help="Committed findings.json to compare against.")

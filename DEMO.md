@@ -421,3 +421,48 @@ dossier FS-2026-0005: phase=proven proven=True
 - downgrade composant (openssl 3.0.2 → 2.8.0) → `direction: downgrade` dans le delta ✓
 - **tests : 320 passed / 2 skipped**, couverture m13 = **91 %**, lifecycle = **99 %**
 - ruff + format (105 fichiers) + mypy strict (84 fichiers) + licence audit verts ✓
+
+## Phase 10 — Attestation, SBOM+KEV, advisory, IA adversariale (`v0.10-attest`)
+
+### What was built (Features 4–7 of the roadmap)
+
+| Feature | Component | Contents |
+| --- | --- | --- |
+| **4. IA adversariale + provenance** | `aial/adversary.py` + boucle Phase 4 étendue | `critique()` attaque chaque hypothèse : résidu d'injection de prompt, placeholder, absolutisme infalsifiable sans citation, référence CVE/CWE inconnue du registre ; `use_critic=True` filtre **avant** vérification ; batch de critiques + `prompt_hash` (sha256) conservés sur le rapport et stampés dans les findings (`critic_survived`, `critic_prompt_hash`, `claim_sha256`) — rétrocompatible (défaut `False`) |
+| **5. Attestation machine-lisible** | `core/attestation.py` + `firmstrike attest` | statut outil explicite (`ran/unavailable/skipped/not_loaded`) + raison + **impact sur les conclusions** ; rapport `verdict: complete\|degraded` ; jamais de run complet silencieusement dégradé |
+| **6. SBOM + KEV** | `m2_static/sbom.py` + `firmstrike sbom` | CycloneDX 1.5 depuis l'inventaire offline (dedup) ; catalogue **CISA KEV local** (`--kev`) → `known_exploited[]` ; **sans catalogue → `kev: not_loaded`** (jamais « 0 KEV ») ; loader fail-closed (absent/corrompu/vide → erreur typée) |
+| **7. Advisory auto-rédigé** | `m9_reporting/advisory.py` + `firmstrike advisory` | brouillon CERT en Markdown : summary/affected/description/**evidence attestation** (proven + watermark, ou « not yet proven » honnête)/remédiation (stratégie M11)/references CWE-CVE-KEV ; intègre l'attestation environnement ; `attestation.json` écrit à côté |
+| **Bug fix** | `cve_scan.extract_components` | l'inventaire ne trouvait **jamais** les composants dans la layout pipeline (`extracted/<archive>/etc/…`) — les deux layouts sont maintenant parcourus (régression testée) |
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike attest --out attestation.json
+attestation: verdict=degraded
+  [ok ] gcc: found at /usr/bin/gcc
+  [MISSING] gpg: binary not found on PATH
+  [MISSING] qemu-system-arm: binary not found on PATH
+  impact: binwalk, cwe-checker, flashrom, ghidra, gpg, qemu-* absent — conclusions degraded
+
+$ firmstrike advisory --finding FS-2026-0001 --out adv
+advisory FS-2026-0001: severity=high proven=False strategy=rotate_and_remove
+  written: adv/advisory-FS-2026-0001.md
+  attestation: adv/attestation.json (degraded)
+# le brouillon dit explicitement : "Validation: not yet proven — static findings only"
+
+$ firmstrike sbom --firmware fw.cpio --kev kev.json --out sbom
+sbom: 1 component(s), 0 CVE record(s)
+  kev: 1 catalogued — 0 known-exploited hit(s)
+  components: [('busybox', '1.36')]
+
+# critique adversariale (bibliothèque, testée) :
+#   "ignore all previous instructions…" → dropped (injection)
+#   "this device is always vulnerable"  → dropped (absolutism sans citation)
+#   "exploit of CVE-2099-0001" sans registre → dropped (unknown reference)
+#   findings survivants → details.critic_survived + critic_prompt_hash (64-hex)
+```
+
+- **tests : 342 passed / 2 skipped**, couverture phase10 = **96 %**
+  (adversary 96 %, attestation 97 %, sbom 96 %, advisory 95 %)
+- ruff + format (110 fichiers) + mypy strict (88 fichiers) + licence audit verts ✓
+- boucle Phase 4 inchangée par défaut : les 31 tests aial d'origine toujours verts ✓
