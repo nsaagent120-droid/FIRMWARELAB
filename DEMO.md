@@ -466,3 +466,50 @@ sbom: 1 component(s), 0 CVE record(s)
   (adversary 96 %, attestation 97 %, sbom 96 %, advisory 95 %)
 - ruff + format (110 fichiers) + mypy strict (88 fichiers) + licence audit verts ✓
 - boucle Phase 4 inchangée par défaut : les 31 tests aial d'origine toujours verts ✓
+
+## Phase 11 — Two-person rule, scope proposal, signed tokens (`v0.11-guards`)
+
+### What was built (Features 8, 9, 10 of the roadmap)
+
+| Feature | Component | Contract |
+| --- | --- | --- |
+| **8. Two-person rule (flash)** | `core/two_person.py` + `firmstrike approve` + policy `two_person_rule` | toute écriture flash matériel exige **2 approbateurs DISTINCTS** enregistrés par opération+digest cible (`$FIRMSTRIKE_HOME/approvals/`) ; record manquant/corrompu → bloqué ; doublon d'identité refusé ; allowlist optionnelle via policy ; `--check` = porte fail-closed (exit 1 tant que non satisfaite) |
+| **9. `authorized.yaml` proposé** | `m2_static/scope_propose.py` + `firmstrike propose-scope` | candidats extraits hors-ligne du firmware (FQDN sur TLD allowlist, IPv4 valides hors loopback/multicast, hostname) → `authorized.proposed.yaml` **inerte** ; refuse d'écrire `authorized.yaml` ; jamais d'activation silencieuse — relecture humaine + signature GPG exigées |
+| **10. Jetons signés date-limités** | `core/tokens.py` + `firmstrike token` + kill-switch/attack | token `fs2.<payload>.<hmac-sha256>` avec `purpose`, `iat`, `exp` (ttl ≤ 24 h) ; vérif fail-closed (signature/expiration/objet) ; clé locale `FIRMSTRIKE_HOME/confirm.key` (0600) ou `FIRMSTRIKE_CONFIRM_KEY` ; **legacy raw refusé par défaut** — migration explicite `FIRMSTRIKE_CONFIRM_LEGACY=1` conservant l'ancien comparatif |
+
+### Acceptance evidence (this environment)
+
+```
+=== two-person rule ===
+$ firmstrike approve --operation flash --target mtd0.bin --by alice
+recorded approver 'alice' — 1/2 distinct approvers for flash (alice) — flash blocked
+$ firmstrike approve --check --operation flash --target mtd0.bin
+two-person gate: BLOCKED — 1/2 …            (exit 1)
+$ firmstrike approve --operation flash --target mtd0.bin --by bob
+recorded approver 'bob' — 2/2 distinct approvers: alice, bob
+$ firmstrike approve --check …
+two-person gate: SATISFIED — 2/2 …          (exit 0)
+# 'alice' un 2e fois → ConfigurationError "second DISTINCT approver required"
+
+=== signed token ===
+$ firmstrike token --purpose attack.plan --ttl 300
+fs2.eyJleHAiOjE3OTc0MzczNTAsImlhdCI6MTc5NzQz…   (purpose+exp signés)
+verify_token(…, 'attack.plan') → OK
+verify_token(…, 'other')        → TokenError: purpose mismatch
+# expiré / sig falsifiée / legacy sans FIRMSTRIKE_CONFIRM_LEGACY=1 → refusé
+
+=== propose-scope ===
+$ firmstrike propose-scope --firmware fw.cpio --out authorized.proposed.yaml
+proposal: authorized.proposed.yaml
+  domains=1 ips=1 hosts=1 (files scanned: 2)
+  NOT ACTIVE — review, edit, then sign authorized.yaml with GPG
+  - id: gw-lab-01            ← etc/hostname
+  - 192.0.2.44/32            ← listen (octets invalides/loopback/multicast exclus)
+  - api.vendor.example.com   ← server_name (TLD allowlist : pas de « main.py »)
+# authorized.yaml jamais créé ni modifié — refus explicite si --out désigne ce fichier
+```
+
+- **tests : 355 passed / 2 skipped** ; couverture nouveaux modules :
+  tokens **85 %**, two_person **87 %**, scope_propose **80 %**, kill_switch **97 %**
+- ruff + format (113 fichiers) + mypy strict (91 fichiers) + licence audit verts ✓
+- rétrocompat : anciens tests bruts passent via la hatch documentée `FIRMSTRIKE_CONFIRM_LEGACY=1`

@@ -118,19 +118,24 @@ def test_kill_switch_remaining_and_guard() -> None:
     assert guard_step(switch, "compute", lambda: 42) == 42
 
 
-def test_confirmation_fail_closed() -> None:
-    """Missing or wrong tokens refuse; the exact token proceeds."""
+def test_confirmation_fail_closed(monkeypatch) -> None:
+    """Missing or wrong tokens refuse; the exact token proceeds (legacy=1)."""
     with pytest.raises(KillSwitchError, match="no confirmation token"):
         require_confirmation("", None, action="emulation")
     with pytest.raises(KillSwitchError, match="confirmation refused"):
         require_confirmation("abc123", "wrong", action="emulation")
     with pytest.raises(KillSwitchError, match="confirmation refused"):
         require_confirmation("abc123", None, action="emulation")
+    # raw legacy secret is refused by default (migration hatch explicit)
+    with pytest.raises(KillSwitchError, match="legacy un-signed token"):
+        require_confirmation("abc123", "abc123", action="emulation")
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     require_confirmation("abc123", "abc123", action="emulation")  # no raise
 
 
-def test_random_token_roundtrip() -> None:
+def test_random_token_roundtrip(monkeypatch) -> None:
     """with_random_token issues a token that satisfies the switch."""
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     switch, token = KillSwitch.with_random_token(timeout_s=10)
     assert not switch.tripped
     require_confirmation(token, token, action="emulation")

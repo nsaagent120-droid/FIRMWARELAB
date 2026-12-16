@@ -158,19 +158,12 @@ def attack(
     # 2. exploitation family gate (+ operator token for REQUIRE_CONFIRMATION)
     gate = engine.check("exploitation.plan_attack", target)
     if gate.decision is Decision.REQUIRE_CONFIRMATION:
-        token = confirm or os.environ.get("FIRMSTRIKE_CONFIRM_TOKEN")
-        if not token:
-            typer.echo(
-                "firmstrike attack: exploitation requires an operator confirmation "
-                "token (--confirm or FIRMSTRIKE_CONFIRM_TOKEN)",
-                err=True,
-            )
-            raise typer.Exit(code=1)
-        import hmac
+        from firmstrike.core.tokens import check_confirmation
 
-        expected = os.environ.get("FIRMSTRIKE_CONFIRM_TOKEN")
-        if not expected or not hmac.compare_digest(str(token), expected):
-            typer.echo("firmstrike attack: confirmation refused", err=True)
+        token = confirm or os.environ.get("FIRMSTRIKE_CONFIRM_TOKEN")
+        refusal = check_confirmation(token, "attack.plan")
+        if refusal:
+            typer.echo(f"firmstrike attack: {refusal}", err=True)
             raise typer.Exit(code=1)
     elif gate.decision is not Decision.ALLOW:
         typer.echo(
@@ -1008,6 +1001,114 @@ def advisory(
     )
     typer.echo(f"  written: {path}")
     typer.echo(f"  attestation: {out / 'attestation.json'} ({env_report['verdict']})")
+
+
+@app.command()
+def token(
+    purpose: Annotated[str, typer.Option("--purpose", help="What the token authorises.")],
+    ttl: Annotated[
+        int,
+        typer.Option("--ttl", help="Time-to-live in seconds (1..86400)."),
+    ] = 600,
+) -> None:
+    """Issue a time-boxed signed confirmation token (Feature 10)."""
+    from firmstrike.core.tokens import TokenError, issue_token
+
+    try:
+        value = issue_token(purpose, ttl_seconds=ttl)
+    except TokenError as exc:
+        typer.echo(f"firmstrike token: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(value)
+    typer.echo(
+        f"purpose={purpose} ttl={ttl}s — use via --confirm or FIRMSTRIKE_CONFIRM_TOKEN",
+        err=True,
+    )
+
+
+@app.command()
+def approve(
+    operation: Annotated[
+        str, typer.Option("--operation", help="Operation to approve (e.g. flash).")
+    ] = "flash",
+    target: Annotated[str, typer.Option("--target", help="Target file path or identifier.")] = "",
+    by: Annotated[str, typer.Option("--by", help="Distinct approver id (recording mode).")] = "",
+    check: Annotated[
+        bool,
+        typer.Option("--check", help="Only evaluate the gate; record nothing."),
+    ] = False,
+) -> None:
+    """Two-person rule for hardware flash writes (Feature 8)."""
+    import os
+
+    import yaml as _yaml
+
+    from firmstrike.core import two_person
+    from firmstrike.core.errors import ConfigurationError
+
+    if not target:
+        typer.echo("firmstrike approve: --target is required", err=True)
+        raise typer.Exit(code=1)
+    policy_path = Path(os.environ.get("FIRMSTRIKE_POLICY", "firmstrike.policy.yaml"))
+    required, allowlist = 2, None
+    if policy_path.is_file():
+        try:
+            doc = _yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
+            required, allowlist = two_person.required_from_policy(
+                doc if isinstance(doc, dict) else {}
+            )
+        except ConfigurationError as exc:
+            typer.echo(f"firmstrike approve: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+    if check:
+        ok, reason = two_person.check_two_persons(operation, target, required=required)
+        typer.echo(f"two-person gate: {'SATISFIED' if ok else 'BLOCKED'} — {reason}")
+        raise typer.Exit(code=0 if ok else 1)
+    if not by:
+        typer.echo(
+            "firmstrike approve: --by <approver-id> is required to record",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    try:
+        two_person.record_approval(operation, target, by, allowed_approvers=allowlist)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike approve: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    ok, reason = two_person.check_two_persons(operation, target, required=required)
+    typer.echo(f"recorded approver {by!r} — {reason}")
+
+
+@app.command()
+def propose_scope(
+    firmware: Annotated[
+        Path,
+        typer.Option("--firmware", exists=True, help="Firmware image to analyse."),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", help="Proposal file (never authorized.yaml)."),
+    ] = Path("authorized.proposed.yaml"),
+) -> None:
+    """Propose authorized.yaml entries derived from firmware (Feature 9)."""
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m2_static.scope_propose import (
+        propose_scope as _propose,
+    )
+    from firmstrike.modules.m2_static.scope_propose import save_proposal
+
+    try:
+        proposal = _propose(firmware)
+        path = save_proposal(proposal, out)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike propose-scope: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"proposal: {path}")
+    typer.echo(
+        f"  domains={len(proposal.domains)} ips={len(proposal.ips)} "
+        f"hosts={len(proposal.hosts)} (files scanned: {proposal.scanned_files})"
+    )
+    typer.echo("  NOT ACTIVE — review, edit, then sign authorized.yaml with GPG")
 
 
 @app.command()
