@@ -39,6 +39,13 @@ exploitation:
   poc_watermark: true          # watermark hash+timestamp+scope sur chaque PoC
   kill_switch_enabled: true
 
+# Feature 8 — two-person rule: every hardware FLASH write needs two
+# DISTINCT approver ids recorded before the gate opens (see
+# 'firmstrike approve'). approvers = optional allowlist (empty = any id).
+two_person_rule:
+  required: 2
+  approvers: []
+
 ai:
   cloud_providers: opt_in      # local-first : Ollama/vLLM par défaut
   redact_before_upload: true

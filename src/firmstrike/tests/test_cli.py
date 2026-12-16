@@ -384,6 +384,7 @@ def test_validate_emulation_requires_confirmation(tmp_path, monkeypatch) -> None
     assert "confirmation refused" in result.output or "no confirmation token" in result.output
     # wrong token also refused
     monkeypatch.setenv("FIRMSTRIKE_CONFIRM_TOKEN", "right-token")
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     wrong = runner.invoke(
         app,
         ["validate", "--finding", "FS-2026-0001", "--method", "emulation", "--confirm", "nope"],
@@ -584,6 +585,7 @@ def test_attack_rejects_wrong_token(tmp_path, monkeypatch) -> None:
     scope = _signed_scope(tmp_path, monkeypatch)
     _fake_gpg(monkeypatch)
     monkeypatch.setenv("FIRMSTRIKE_CONFIRM_TOKEN", "right-token")
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     result = runner.invoke(
         app,
         [
@@ -609,6 +611,7 @@ def test_attack_full_plan_offline(tmp_path, monkeypatch) -> None:
     scope = _signed_scope(tmp_path, monkeypatch)
     _fake_gpg(monkeypatch)
     monkeypatch.setenv("FIRMSTRIKE_CONFIRM_TOKEN", "right-token")
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     firmware = tmp_path / "fw.cpio"
     firmware.write_bytes(make_cpio({"etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n"}))
     windows = tmp_path / "windows.json"
@@ -653,6 +656,7 @@ def test_attack_missing_windows_file(tmp_path, monkeypatch) -> None:
     scope = _signed_scope(tmp_path, monkeypatch)
     _fake_gpg(monkeypatch)
     monkeypatch.setenv("FIRMSTRIKE_CONFIRM_TOKEN", "t")
+    monkeypatch.setenv("FIRMSTRIKE_CONFIRM_LEGACY", "1")
     result = runner.invoke(
         app,
         [

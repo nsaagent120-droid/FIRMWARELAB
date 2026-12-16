@@ -69,14 +69,35 @@ class KillSwitch:
 
 
 def require_confirmation(expected: str, provided: str | None, *, action: str) -> None:
-    """Refuse ``action`` unless ``provided`` equals ``expected`` exactly.
+    """Refuse ``action`` unless ``provided`` carries valid confirmation.
 
-    Raises :class:`KillSwitchError` on mismatch/absence — confirmation is
+    Signed time-boxed tokens (``fs2.…``) are verified cryptographically
+    against ``action`` as purpose. The legacy raw secret still works only
+    when ``FIRMSTRIKE_CONFIRM_LEGACY=1`` (documented migration hatch) and
+    must match ``expected`` exactly. Raises :class:`KillSwitchError` —
     fail-closed: no token, no run.
     """
+    if provided is not None and provided.startswith("fs2."):
+        from firmstrike.core.tokens import TokenError, verify_token
+
+        try:
+            verify_token(provided, action)
+        except TokenError as exc:
+            raise KillSwitchError(f"{action}: confirmation refused ({exc})") from exc
+        return
     if not expected:
         raise KillSwitchError(f"{action}: no confirmation token configured")
-    if provided is None or not secrets.compare_digest(expected, provided):
+    if provided is None:
+        raise KillSwitchError(f"{action}: confirmation refused (missing or wrong token)")
+    from firmstrike.core.tokens import legacy_raw_accepted
+
+    if not legacy_raw_accepted():
+        raise KillSwitchError(
+            f"{action}: confirmation refused — legacy un-signed token rejected "
+            "(set FIRMSTRIKE_CONFIRM_LEGACY=1 to migrate, or issue a signed "
+            "token with 'firmstrike token')"
+        )
+    if not secrets.compare_digest(expected, provided):
         raise KillSwitchError(f"{action}: confirmation refused (missing or wrong token)")
 
 
