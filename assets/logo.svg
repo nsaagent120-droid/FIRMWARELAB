@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" role="img" aria-label="FIRMSTRIKE — firmware audit, white-hat">
+  <defs>
+    <linearGradient id="shieldGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- shield -->
+  <path d="M64 10 L118 32 V76 C118 110 96 134 64 146 C32 134 10 110 10 76 V32 Z"
+        fill="url(#shieldGrad)" stroke="#22d3ee" stroke-width="4"/>
+  <path d="M64 22 L106 39 V75 C106 102 88 122 64 132 C40 122 22 102 22 75 V39 Z"
+        fill="none" stroke="#334155" stroke-width="2"/>
+
+  <!-- microchip die -->
+  <rect x="44" y="54" width="40" height="40" rx="5" fill="#0f172a" stroke="#22d3ee" stroke-width="3"/>
+  <rect x="56" y="66" width="16" height="16" rx="2" fill="#22d3ee" opacity="0.85"/>
+  <!-- chip pins -->
+  <g stroke="#22d3ee" stroke-width="3" stroke-linecap="round">
+    <line x1="52" y1="46" x2="52" y2="54"/>
+    <line x1="64" y1="46" x2="64" y2="54"/>
+    <line x1="76" y1="46" x2="76" y2="54"/>
+    <line x1="52" y1="94" x2="52" y2="102"/>
+    <line x1="64" y1="94" x2="64" y2="102"/>
+    <line x1="76" y1="94" x2="76" y2="102"/>
+    <line x1="36" y1="62" x2="44" y2="62"/>
+    <line x1="36" y1="74" x2="44" y2="74"/>
+    <line x1="36" y1="86" x2="44" y2="86"/>
+    <line x1="84" y1="62" x2="92" y2="62"/>
+    <line x1="84" y1="74" x2="92" y2="74"/>
+    <line x1="84" y1="86" x2="92" y2="86"/>
+  </g>
+
+  <!-- strike bolt -->
+  <path d="M78 38 L58 74 H72 L62 112 L92 66 H76 Z"
+        fill="url(#boltGrad)" stroke="#0f172a" stroke-width="2"/>
+
+  <!-- circuit traces -->
+  <g stroke="#22d3ee" stroke-width="2" fill="none" opacity="0.7">
+    <path d="M10 60 H26 M10 90 H22"/>
+    <path d="M118 60 H104 M118 96 H108"/>
+  </g>
+  <g fill="#22d3ee">
+    <circle cx="10" cy="60" r="3"/>
+    <circle cx="118" cy="96" r="3"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="150" y="84" font-family="ui-sans-serif, system-ui, 'Segoe UI', sans-serif"
+        font-size="52" font-weight="800" letter-spacing="4" fill="#e2e8f0">FIRM<tspan fill="#22d3ee">STRIKE</tspan></text>
+  <text x="152" y="116" font-family="ui-sans-serif, system-ui, 'Segoe UI', sans-serif"
+        font-size="16" font-weight="600" letter-spacing="6" fill="#64748b">FIRMWARE AUDIT · WHITE-HAT</text>
+</svg>
