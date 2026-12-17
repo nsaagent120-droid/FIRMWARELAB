@@ -9,6 +9,6 @@ from importlib.metadata import PackageNotFoundError, version
 try:
     __version__: str = version("firmstrike")
 except PackageNotFoundError:  # pragma: no cover - source tree without install
-    __version__ = "0.1.0"
+    __version__ = "0.13.0"
 
 __all__ = ["__version__"]
