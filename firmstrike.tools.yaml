@@ -338,3 +338,20 @@ tools:
     license: BSD-3-Clause
     mode: lib
     binary: null
+
+# ------------------------------------------------- Feature 12 — Python plugins
+# Licence-safe plugin registry: audited at load time by
+# firmstrike.core.plugins.load_registry(). Golden rule enforced there:
+# copyleft plugins are FORCED into subprocess isolation (never imported
+# in-process); unknown/missing licences are rejected fail-closed.
+plugins:
+  demo-echo:
+    entry: "firmstrike.plugins.demo:run"
+    license: MIT
+    mode: auto
+    description: "Built-in demo plugin (echo) — permissive, in-process."
+  demo-copyleft:
+    entry: "firmstrike.plugins.demo:run"
+    license: GPL-3.0-only
+    mode: inprocess      # request IGNORED: copyleft => subprocess enforced
+    description: "Proves copyleft isolation: same code, forced subprocess."

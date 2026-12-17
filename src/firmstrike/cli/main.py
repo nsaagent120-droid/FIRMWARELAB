@@ -131,6 +131,13 @@ def attack(
     out: Annotated[
         Path, typer.Option("--out", help="Output directory for the attack plan.")
     ] = Path("attack-plan"),
+    threat_model_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--threat-model",
+            help="STRIDE threat-model JSON (Feature 11) to embed in the plan.",
+        ),
+    ] = None,
 ) -> None:
     """Plan the offensive pipeline inside the signed scope (M12 — planning only).
 
@@ -186,11 +193,23 @@ def attack(
         warnings.append(f"firmware not found: {firmware} — static stages skipped")
 
     # 4. plan + chain + timing
+    threat_model_dict: dict[str, object] | None = None
+    if threat_model_path is not None:
+        from firmstrike.modules.m12_attack_planning.threat_model import (
+            ThreatModel as _ThreatModel,
+        )
+
+        try:
+            threat_model_dict = _ThreatModel.load(threat_model_path).as_dict()
+        except Exception as exc:
+            typer.echo(f"firmstrike attack: threat model rejected — {exc}", err=True)
+            raise typer.Exit(code=1) from exc
     plan = planner.plan_attack(
         target,
         str(firmware),
         findings=[fid for fid, _ in finding_pairs],
         kinds=[kind for _, kind in finding_pairs],
+        threat_model=threat_model_dict,
     )
     plan.warnings.extend(warnings)
     exploit_chain = chain_mod.build_chain(finding_pairs)
@@ -1109,6 +1128,103 @@ def propose_scope(
         f"hosts={len(proposal.hosts)} (files scanned: {proposal.scanned_files})"
     )
     typer.echo("  NOT ACTIVE — review, edit, then sign authorized.yaml with GPG")
+
+
+@app.command()
+def threat_model(
+    firmware: Annotated[
+        str,
+        typer.Option("--firmware", help="Firmware label for the model."),
+    ] = "unknown",
+    out: Annotated[Path, typer.Option("--out", help="Output JSON path.")] = Path(
+        "threat-model.json"
+    ),
+) -> None:
+    """Derive an evidence-linked STRIDE threat model from findings (Feature 11)."""
+    from sqlalchemy import select
+
+    from firmstrike.core.db import (
+        Finding,
+        create_default_engine,
+        init_db,
+        make_session_factory,
+    )
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m12_attack_planning.threat_model import (
+        derive_threat_model,
+    )
+
+    engine = create_default_engine()
+    init_db(engine)
+    rows: list[dict[str, object]] = []
+    with make_session_factory(engine)() as session:
+        for row in session.scalars(select(Finding)).all():
+            details = row.details or {}
+            component = details.get("component") if isinstance(details, dict) else None
+            rows.append(
+                {
+                    "id": row.id,
+                    "kind": row.kind,
+                    "severity": row.severity,
+                    "title": row.title,
+                    "description": row.description,
+                    "component": component or "",
+                }
+            )
+    model = derive_threat_model(firmware, rows)
+    try:
+        model.save(out)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike threat-model: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    grouped = model.by_category()
+    typer.echo(
+        "threat-model: " + ", ".join(f"{cat}={len(items)}" for cat, items in grouped.items())
+    )
+    typer.echo(f"  threats={len(model.threats)} — {model.coverage_note}")
+    typer.echo(f"  report: {out}")
+
+
+@app.command()
+def plugins(
+    registry_path: Annotated[
+        Path,
+        typer.Option("--registry", help="Registry YAML (firmstrike.tools.yaml)."),
+    ] = Path("firmstrike.tools.yaml"),
+    run: Annotated[str | None, typer.Option("--run", help="Run one plugin by name.")] = None,
+    payload: Annotated[str, typer.Option("--payload", help="JSON payload for --run.")] = "{}",
+) -> None:
+    """Licence-safe plugin registry: audit at load, copyleft isolated (Feature 12)."""
+    import json as _json
+
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.core.plugins import load_registry, run_plugin
+
+    try:
+        registry = load_registry(registry_path)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike plugins: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if run is None:
+        if not registry.plugins:
+            typer.echo(f"no plugins declared in {registry.source}")
+            return
+        for spec in registry.plugins:
+            typer.echo(
+                f"{spec.name}: licence={spec.licence} "
+                f"class={spec.licence_class} mode={spec.mode} "
+                f"({spec.isolation_reason})"
+            )
+        return
+    try:
+        parsed = _json.loads(payload)
+        if not isinstance(parsed, dict):
+            raise ConfigurationError("--payload must be a JSON object")
+        result = run_plugin(registry, run, parsed)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike plugins: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(_json.dumps(result, sort_keys=True))
 
 
 @app.command()

@@ -513,3 +513,45 @@ proposal: authorized.proposed.yaml
   tokens **85 %**, two_person **87 %**, scope_propose **80 %**, kill_switch **97 %**
 - ruff + format (113 fichiers) + mypy strict (91 fichiers) + licence audit verts ✓
 - rétrocompat : anciens tests bruts passent via la hatch documentée `FIRMSTRIKE_CONFIRM_LEGACY=1`
+
+## Phase 12 — Threat model STRIDE + registre de plugins licence-safe (`v0.12-registry`)
+
+### What was built (Features 11, 12 of the roadmap)
+
+| Feature | Component | Contract |
+| --- | --- | --- |
+| **11. STRIDE auto → M12** | `m12_attack_planning/threat_model.py` + `firmstrike threat-model` + `attack --threat-model` | modèle **lié aux preuves uniquement** : chaque menace référence un finding observé (`evidence: [FS-…]`) ; les 6 catégories STRIDE toujours présentes ; catégories sans preuve = liste vide + note honnête « empty, not cleared » (jamais « analysé clean ») ; JSON versionné fail-closed ; le plan d'attaque embarque le modèle (`attack-plan.json → threat_model`) |
+| **12. Registre de plugins licence-safe** | `core/plugins.py` + `core/plugin_host.py` + section `plugins:` dans `firmstrike.tools.yaml` + `firmstrike plugins` | audit de licence **au chargement** : permissif → in-process ; **copyleft (GPL/AGPL/…) forcé en subprocess** (la requête `inprocess` est ignorée — golden rule) ; licence inconnue/absente → **rejet fail-closed** listant chaque contrevenant ; exécution subprocess JSON stdin/stdout avec timeout ; isolation prouvée : le module copyleft n'apparaît jamais dans `sys.modules` du core |
+
+### Acceptance evidence (this environment)
+
+```
+=== Feature 11 ===
+$ firmstrike threat-model --firmware gw.cpio --out threat-model.json
+threat-model: spoofing=1, tampering=1, repudiation=0, information_disclosure=2,
+              denial_of_service=0, elevation_of_privilege=0
+  threats=4 — all threats are linked to observed findings; no evidence for:
+  repudiation, denial_of_service, elevation_of_privilege (empty, not cleared)
+# sample: TM-a46ad3b4 ['FS-2026-0001'] severity=high
+# attack --threat-model tm.json → attack-plan.json["threat_model"] non-null
+# (corrompu → "threat model rejected", exit 1)
+
+=== Feature 12 ===
+$ firmstrike plugins
+demo-echo: licence=MIT class=permissive mode=inprocess (permissive licence — in-process allowed)
+demo-copyleft: licence=GPL-3.0-only class=copyleft mode=subprocess
+               (copyleft (GPL-3.0-only) forces subprocess isolation)
+$ firmstrike plugins --run demo-echo --payload '{"hello":"world"}'
+{"echo": {"hello": "world"}, "plugin": "firmstrike.demo"}
+$ firmstrike plugins --run demo-copyleft …   # même code, process séparé ✓
+$ firmstrike plugins --registry bad.yaml     # licence "Proprietary"
+firmstrike plugins: plugin licence audit failed:
+  - shady: licence 'Proprietary' is unknown — declare a recognised SPDX id (fail-closed)
+  → exit 1
+# isolation check: 'firmstrike.plugins.demo' in core sys.modules → False
+```
+
+- **tests : 371 passed / 2 skipped** ; couverture : plugins 84 %, threat_model 87 %,
+  plugin_host 88 %, demo 100 %
+- ruff + format (119 fichiers) + mypy strict (96 fichiers) + licence audit verts ✓
+- rétro : `attack-plan.json` gagne la clé `threat_model` (null par défaut — non régression)

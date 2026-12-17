@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class AttackPlan:
     estimated_minutes: int = 0
     risks: tuple[str, ...] = ()
     warnings: list[str] = field(default_factory=list)
+    threat_model: dict[str, Any] | None = None  # STRIDE model (Feature 11)
 
     @property
     def offline_stages(self) -> tuple[Stage, ...]:
@@ -72,6 +74,7 @@ class AttackPlan:
             "warnings": list(self.warnings),
             "offline_stages": len(self.offline_stages),
             "needs_live_actions": self.needs_live_actions,
+            "threat_model": self.threat_model,
         }
 
     def save(self, path: Path) -> Path:
@@ -160,6 +163,7 @@ def plan_attack(
     *,
     findings: list[str] | tuple[str, ...] = (),
     kinds: list[str] | tuple[str, ...] = (),
+    threat_model: dict[str, Any] | None = None,
 ) -> AttackPlan:
     """Build the deterministic stage plan for ``target`` + ``firmware``.
 
@@ -189,4 +193,5 @@ def plan_attack(
         estimated_minutes=estimate,
         risks=tuple(risks),
         warnings=warnings,
+        threat_model=threat_model,
     )
