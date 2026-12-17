@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="FIRMSTRIKE — firmware audit, white-hat" width="420">
+</p>
+
 # FIRMSTRIKE
 
 > **Outil white-hat d'analyse offensive, de validation d'exploit et de
@@ -19,9 +23,10 @@ pwntools, trufflehog, AFL++, …) et apporte ce qui manque à l'écosystème :
   tamper-evident (hash chaîné + signature), rate-limiting, budget IA
   plafonné, watermark sur les PoC générés, kill switch à deadline.
 
-**Statut : Phases 0–7 complètes — `v0.7-attack`** (298 tests, couverture
-des modules ≥ 91 %, ruff + mypy strict au vert). Voir
-[`DEMO.md`](DEMO.md) pour les preuves d'acceptance phase par phase.
+**Statut : Phases 0–14 complètes — `v0.14.0`** (389 tests, bandit 0 finding,
+pip-audit 0 vulnérabilité, ruff + mypy strict au vert). Voir
+[`DEMO.md`](DEMO.md) pour les preuves d'acceptance phase par phase et
+[`SECURITY.md`](SECURITY.md) pour l'audit de sécurité.
 
 ---
 
