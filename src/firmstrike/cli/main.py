@@ -1228,6 +1228,149 @@ def plugins(
 
 
 @app.command()
+def intake(
+    image: Annotated[Path, typer.Option("--image", exists=True, help="Dump to ingest.")],
+    second: Annotated[
+        Path | None, typer.Option("--second", help="Second read (double-read rule).")
+    ] = None,
+    device: Annotated[str, typer.Option("--device", help="Declared device id.")] = "",
+    source: Annotated[str, typer.Option("--source", help="Declared acquisition source.")] = "",
+    out: Annotated[Path, typer.Option("--out", help="Chain-of-custody JSON path.")] = Path(
+        "intake.json"
+    ),
+) -> None:
+    """Ingest a flash dump: classify, hash, double-read check (M1)."""
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m1_acquisition.intake import (
+        intake_record,
+        save_record,
+    )
+
+    try:
+        record = intake_record(image, second=second, device=device, source=source)
+        save_record(record, out)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike intake: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    info = record["file"]
+    typer.echo(f"intake: format={info['format']} size={info['size']} sha256={info['sha256'][:16]}…")
+    typer.echo(f"  double_read={record['double_read']} — custody: {out}")
+    if record["double_read"] == "mismatch":
+        typer.echo(f"  {record['double_read_detail']}", err=True)
+        typer.echo("  DOUBLE-READ MISMATCH — re-read before analysis", err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def emu_plan(
+    binary: Annotated[Path, typer.Option("--binary", exists=True, help="ELF to assess.")],
+    out: Annotated[Path | None, typer.Option("--out", help="Readiness JSON path.")] = None,
+) -> None:
+    """Emulation readiness for one ELF — honest ready/blocked (M4)."""
+    from firmstrike.modules.m4_emulation.readiness import assess
+
+    report = assess(binary)
+    if out is not None:
+        import json as _json
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(_json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    typer.echo(f"emu-plan: {report['status']} — {report['reason']}")
+    if report["emulation_command"]:
+        typer.echo(f"  command: {' '.join(report['emulation_command'])}")
+    typer.echo("  emulated=false (plan only — no emulator started)")
+    if report["status"] == "unsupported":
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def fuzz_plan(
+    firmware: Annotated[Path, typer.Option("--firmware", exists=True, help="Firmware image.")],
+    out: Annotated[Path, typer.Option("--out", help="Fuzz plan JSON path.")] = Path(
+        "fuzz-plan.json"
+    ),
+) -> None:
+    """Build an offline fuzzing campaign plan (M5 — never executes)."""
+    import json as _json
+
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m5_dynamic.fuzz import build_fuzz_plan
+
+    try:
+        plan = build_fuzz_plan(firmware)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike fuzz-plan: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(_json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    typer.echo(
+        f"fuzz-plan: status={plan['status']} tool={plan['tool']} "
+        f"(available={plan['tool_available']})"
+    )
+    typer.echo(
+        f"  seeds={plan['seeds']['count']} targets={len(plan['targets'])} — {plan['reason']}"
+    )
+    typer.echo(f"  report: {out} (executed=false)")
+
+
+@app.command()
+def surface(
+    firmware: Annotated[Path, typer.Option("--firmware", exists=True, help="Firmware image.")],
+    out: Annotated[Path, typer.Option("--out", help="Surface JSON path.")] = Path("surface.json"),
+) -> None:
+    """Static attack-surface inventory — zero packets sent (M7)."""
+
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m7_network.surface import collect_surface, save_surface
+
+    try:
+        report = collect_surface(firmware)
+        save_surface(report, out)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike surface: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(
+        f"surface: services={len(report['services'])} "
+        f"protocols={len(report['protocols'])} files={report['files_scanned']}"
+    )
+    for entry in report["services"][:8]:
+        typer.echo(f"  :{entry['port']} {entry['service']} ← {len(entry['evidence'])} file(s)")
+    typer.echo("  packets_sent=0 — static hints only")
+    typer.echo(f"  report: {out}")
+
+
+@app.command()
+def exploit_triage(
+    binary: Annotated[Path, typer.Option("--binary", exists=True, help="ELF to triage.")],
+    out: Annotated[Path | None, typer.Option("--out", help="Triage JSON path.")] = None,
+) -> None:
+    """ELF hardening triage (NX/PIE/RELRO/canary) — nothing executed (M8)."""
+
+    from firmstrike.core.errors import ConfigurationError
+    from firmstrike.modules.m8_exploit.triage import save_triage, triage
+
+    try:
+        report = triage(binary)
+    except ConfigurationError as exc:
+        typer.echo(f"firmstrike exploit-triage: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if out is not None:
+        save_triage(report, out)
+    controls = report["controls"]
+    typer.echo(
+        f"exploit-triage: risk={report['risk']} nx={controls['nx']} "
+        f"pie={controls['pie']} canary={controls['canary']}"
+    )
+    if report["hardening_gaps"]:
+        typer.echo(f"  gaps: {', '.join(report['hardening_gaps'])}")
+    if report["unknowns"]:
+        typer.echo(f"  unknowns: {', '.join(report['unknowns'])}")
+    typer.echo("  static triage only — no binary executed")
+    if out is not None:
+        typer.echo(f"  report: {out}")
+
+
+@app.command()
 def regress(
     baseline: Annotated[
         Path, typer.Option("--baseline", help="Committed findings.json to compare against.")

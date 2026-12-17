@@ -94,6 +94,23 @@ firmstrike --help
 | `firmstrike attack --target T --firmware FW` | M12 | **planification** offensive dans le scope signé (jamais d'exécution auto) |
 | `firmstrike db init\|migrate\|stats` | M5 | base SQLite locale + migrations |
 | `firmstrike audit verify\|export` | M5 | audit log tamper-evident (hash chaîné) |
+| `firmstrike regress --baseline B --fail-on F` | M13 | gate de non-régression entre deux scans (exit 1) |
+| `firmstrike delta --baseline B` | M13 | delta OTA : amélioré / non amélioré / détérioré |
+| `firmstrike dossier --finding FS-…` | M13 | dossier de sécurité : vie complète du finding |
+| `firmstrike attest [--out R]` | M14 | attestation machine honnête (outils manquants = impact explicite) |
+| `firmstrike sbom --firmware FW [--kev K]` | M14 | SBOM CycloneDX 1.5 + priorisation KEV locale (`not_loaded` si absent) |
+| `firmstrike advisory --finding FS-…` | M14 | brouillon d'advisory CERT (« not yet proven » honnête) |
+| `firmstrike threat-model [--out T]` | M12 | modèle STRIDE lié aux preuves (vide = « not cleared », pas « clean ») |
+| `firmstrike attack … --threat-model T` | M12 | embarque le modèle STRIDE dans le plan |
+| `firmstrike plugins [--run N]` | — | registre de plugins : audit de licence au chargement, copyleft en subprocess isolé |
+| `firmstrike approve --operation flash …` | — | règle deux personnes : 2 approbateurs distincts avant tout flash |
+| `firmstrike token --purpose P` | — | jeton de confirmation signé, date-limité (`fs2.…`) |
+| `firmstrike propose-scope --firmware FW` | — | proposition `authorized.yaml` issue du firmware (inerte, à relire + signer) |
+| `firmstrike intake --image D [--second D2]` | M1 | ingest de dump : classement, hash, double-read anti-brique, custody JSON |
+| `firmstrike emu-plan --binary E` | M4 | readiness d'émulation : qemu requis / disponible — honnête `blocked` |
+| `firmstrike fuzz-plan --firmware FW` | M5 | plan de campagne de fuzzing (graines, cibles) — jamais exécuté |
+| `firmstrike surface --firmware FW` | M7 | inventaire de surface statique — `packets_sent: 0` |
+| `firmstrike exploit-triage --binary E` | M8 | tri-state NX/PIE/RELRO/canary via lief — rien n'est exécuté |
 
 ### Garde-fous (toujours actifs)
 

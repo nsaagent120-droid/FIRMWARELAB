@@ -16,6 +16,9 @@ faux « ok ».
 | `gcc` / `clang` | M11 sandbox build | compilation de vérification (`-Wall -Wextra -Werror`) | `available=False` — jamais de « build verified » sans compilo |
 | `lief` (Python) | M3 arch, M11 binary patch | parsing ELF, patch NX (`PF_X` sur `PT_GNU_STACK`) | `ToolNotFoundError("lief")` typé |
 | `httpx` + clés API | M7 AIAL | appels LLM (chaîne ollama→openai→anthropic) | `aial test` → exit 1 avec l'erreur réseau réelle (`Errno 111`, etc.) |
+| `afl-fuzz` (aflplusplus) | M5 `fuzz-plan` | campagne de fuzzing licence-safe (Apache-2.0) | plan `status=blocked` avec la raison exacte — jamais de faux chiffres de couverture |
+| `qemu-*-static` (mapping M4) | M4 `emu-plan` | émulation de l'ELF cible | `emu-plan: blocked — qemu-arm-static not installed…` (plan honnête, aucun émulateur lancé) |
+| `lief` (Python) | M4 `emu-plan`, M8 `exploit-triage` | arch/PIE/entrée, tri-state NX/PIE/RELRO/canary | erreur typée — jamais de verdict sans parsing |
 | Docker | distribution | image reproductible | Dockerfile fourni, non buildé sans démon Docker |
 
 ## Vérification

@@ -555,3 +555,57 @@ firmstrike plugins: plugin licence audit failed:
   plugin_host 88 %, demo 100 %
 - ruff + format (119 fichiers) + mypy strict (96 fichiers) + licence audit verts ✓
 - rétro : `attack-plan.json` gagne la clé `threat_model` (null par défaut — non régression)
+
+## Phase 13 — Modules vides remplis (M1/M4/M5/M7/M8) + docs (`v0.13-modules`)
+
+### What was built
+
+| Module | Fichier | Contenu (honnête, offline) |
+| --- | --- | --- |
+| **M1 acquisition** | `m1_acquisition/intake.py` + `firmstrike intake` | classement par magic (elf/gzip/xz/squashfs/cpio/zip/jffs2/ubifs/tar/dtb…), sha256/sha1/md5 streamés, **règle double-read** anti-brique (mismatch → exit 1 + custody JSON v1 ; la source est celle déclarée par l'opérateur — jamais une fausse affirmation de lecture matérielle) |
+| **M4 émulation** | `m4_emulation/readiness.py` + `firmstrike emu-plan` | ELF → arch/PIE/static/entry + **binaire qemu requis** (mapping ARM/AARCH64/MIPS/PPC/RISCV) ; `ready` / `blocked` (qemu absent, raison exacte) / `unsupported` (non-ELF, exit 1) ; `emulated=false` toujours — aucun émulateur lancé |
+| **M5 fuzzing** | `m5_dynamic/fuzz.py` + `firmstrike fuzz-plan` | graines (fichiers ≤ 4 Ko sans NUL, cap 100) + cibles ELF extraites ; outil `afl-fuzz` (Apache-2.0, tools.yaml) ; **afl absent → `status=blocked`** avec la raison — jamais de faux chiffres ; `executed=false` |
+| **M7 réseau/IoT** | `m7_network/surface.py` + `firmstrike surface` | inventaire **statique** : ports d'écoute (1883 mqtt, 1900 ssdp, 22/23, 502 modbus…) + empreintes protocolaires (mqtt/modbus/zigbee/upnp/telnet…) ; **`packets_sent: 0`** par construction |
+| **M8 exploitation** | `m8_exploit/triage.py` + `firmstrike exploit-triage` | tri-state via lief : NX/PIE/RELRO/full-RELRO/canary/strip/RPATH → `hardening_gaps` + `unknowns` (un symbole absent d'un binaire static-stripped reste `unknown`, jamais un faux `false`) + `risk` ; rien n'est exécuté |
+
+**Docs** : README — tableau de commandes étendu (Phases 9–13 : regress/delta/dossier,
+attest/sbom/advisory, threat-model/plugins, approve/token/propose-scope,
+intake/emu-plan/fuzz-plan/surface/exploit-triage) ; `docs/TOOLS.md` — lignes
+afl-fuzz / qemu-mapping / lief ajoutées à la matrice d'outils.
+
+### Acceptance evidence (this environment)
+
+```
+$ firmstrike intake --image read1.bin --second read2.bin --device gw-lab-01
+intake: format=raw/unknown size=10 sha256=f4ec7d376f5e0036…
+  double_read=match — custody: intake.json           (exit 0)
+$ firmstrike intake --image read1.bin --second read3.bin
+  sha256 mismatch: f4ec7d37… != fb989001… (sizes 10 vs 10)
+  DOUBLE-READ MISMATCH — re-read before analysis     (exit 1)
+
+$ firmstrike emu-plan --binary probe
+emu-plan: ready — native architecture X86_64
+  emulated=false (plan only — no emulator started)   (exit 0)
+$ firmstrike emu-plan --binary junk.bin
+emu-plan: unsupported — not a parsable ELF           (exit 1)
+
+$ firmstrike fuzz-plan --firmware fw.cpio
+fuzz-plan: status=blocked tool=afl-fuzz (available=False)
+  seeds=3 targets=2 — afl-fuzz not installed on PATH — plan only,
+  no fuzzing executed                                (exit 0, executed=false)
+
+$ firmstrike surface --firmware fw.cpio
+surface: services=1 protocols=1 files=3
+  :1883 mqtt ← 1 file(s)
+  packets_sent=0 — static hints only                 (exit 0)
+
+$ firmstrike exploit-triage --binary probe
+exploit-triage: risk=moderate nx=True pie=True canary=False
+  gaps: stack canary
+  static triage only — no binary executed            (exit 0)
+```
+
+- **tests : 383 passed / 2 skipped** ; couverture nouveaux modules :
+  intake **93 %**, readiness **89 %**, surface **87 %**, fuzz **81 %**, triage **70 %**
+- ruff + format (125 fichiers) + mypy strict (101 fichiers) + licence audit + bash -n verts ✓
+- **0 module vide restant** : m1/m2/m3/m4/m5/m6/m7/m8/m9/m10/m11/m12/m13 tous implémentés
