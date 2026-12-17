@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -31,6 +32,23 @@ from firmstrike.core.errors import ConfigurationError
 
 DEFAULT_REGISTRY_PATH = Path("firmstrike.tools.yaml")
 _SUBPROCESS_TIMEOUT = 30
+
+# minimal environment for isolated plugin subprocesses — secrets never pass
+_PLUGIN_ENV_ALLOWLIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONIOENCODING",
+        "FIRMSTRIKE_HOME",
+        "SYSTEMROOT",
+        "WINDIR",
+    }
+)
 
 _PERMISSIVE = frozenset(
     {
@@ -201,7 +219,10 @@ def run_plugin(
                 f"plugin {name!r} returned {type(result).__name__}, expected dict"
             )
         return result
-    # subprocess isolation — copyleft code never enters this process
+    # subprocess isolation — copyleft code never enters this process.
+    # The child also gets a SANITISED environment: core-process secrets
+    # (API keys, confirm key) are not inherited — allowlist only.
+    child_env = {key: value for key, value in os.environ.items() if key in _PLUGIN_ENV_ALLOWLIST}
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "firmstrike.core.plugin_host", spec.entry],
@@ -210,6 +231,7 @@ def run_plugin(
             text=True,
             timeout=timeout,
             check=False,
+            env=child_env,
         )
     except subprocess.TimeoutExpired as exc:
         raise ConfigurationError(f"plugin {name!r} timed out after {timeout}s (killed)") from exc

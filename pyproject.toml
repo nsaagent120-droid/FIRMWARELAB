@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "firmstrike"
-version = "0.13.0"
+version = "0.14.0"
 description = "FIRMSTRIKE — offensive analysis, exploit validation and automated remediation for firmware and embedded systems (white-hat)."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -66,6 +66,7 @@ dev = [
     "ruff>=0.4",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
+    "bandit>=1.8",
 ]
 
 [project.scripts]

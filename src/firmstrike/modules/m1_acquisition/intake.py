@@ -54,8 +54,10 @@ def hash_image(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise ConfigurationError(f"image not found: {path}")
     sha256 = hashlib.sha256()
-    sha1 = hashlib.sha1()
-    md5 = hashlib.md5()
+    # sha1/md5: legacy *cross-check* of dumps only — never for security
+    # decisions (bandit B324 documented via usedforsecurity=False).
+    sha1 = hashlib.sha1(usedforsecurity=False)
+    md5 = hashlib.md5(usedforsecurity=False)
     size = 0
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):

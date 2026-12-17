@@ -44,6 +44,7 @@ _WEAK_COPYLEFT_MARKERS = ("mpl-", "epl-", "cddl", "osl-")
 # SPDX ids of every package FIRMSTRIKE may declare as a dependency.
 # Unknown dependency names are violations: the registry must stay complete.
 KNOWN_LICENSES: dict[str, str] = {
+    "bandit": "Apache-2.0",  # security linter (dev-only)
     # Core runtime
     "typer": "MIT",
     "click": "BSD-3-Clause",

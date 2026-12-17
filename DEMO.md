@@ -609,3 +609,47 @@ exploit-triage: risk=moderate nx=True pie=True canary=False
   intake **93 %**, readiness **89 %**, surface **87 %**, fuzz **81 %**, triage **70 %**
 - ruff + format (125 fichiers) + mypy strict (101 fichiers) + licence audit + bash -n verts ✓
 - **0 module vide restant** : m1/m2/m3/m4/m5/m6/m7/m8/m9/m10/m11/m12/m13 tous implémentés
+
+## Phase 14 — Audit sécurité + durcissement (`v0.14.0`)
+
+### Méthodologie
+SAST **bandit** (`bandit.toml` documenté) + audit dépendances **pip-audit** +
+revue manuelle ciblée (injection, SQL, traversal, crypto, secrets, isolation,
+XSS, timing). Détail complet dans [`SECURITY.md`](SECURITY.md) § *Revue de sécurité*.
+
+### Findings corrigés
+
+| ID | Sév. | Finding | Correctif |
+| --- | --- | --- | --- |
+| F-01 | **HIGH** | **zip-slip** dans `_extract_cpio` : nom de membre issu du firmware non validé (`out_dir / name`) → écriture hors répertoire possible | `_safe_member_path()` : rejet absolu/`..`/drive + vérification `resolve().relative_to(root)` ; rejets journalisés (`zip-slip guard`) |
+| F-02 | MED | sha1/md5 `intake` sans `usedforsecurity=False` (B324) | flag + justification inline (cross-check d'intégrité, jamais une décision) |
+| F-03 | MED | mode ECB `m6_crypto/decrypt` (B305) | `# nosec` justifié : ECB est la cible d'analyse, jamais un défaut |
+| F-04 | MED | plugins copyleft en sous-processus héritaient de **tout** l'environnement (clés API, `FIRMSTRIKE_CONFIRM_KEY`) | env **allow-listé** (`_PLUGIN_ENV_ALLOWLIST`) ; prouvé par `env_probe` : inprocess→visible, subprocess→invisible |
+| F-05 | LOW | vulnérabilités pip/setuptools (dev) | `pip install -U pip setuptools` → pip-audit **0 vulnérabilité** |
+| F-06 | LOW | bruit bandit (Fps) | `bandit.toml` : `[tool.bandit]` + 6 skips justifiés, exclusions tests |
+
+### Zones vérifiées propres
+- aucun `shell=True`/`os.system`/`eval`/`exec`/`pickle`/`yaml.load` unsafe en production
+- SQL : ORM + 1 requête `text()` statique — zéro formatage
+- tokens/signatures : `hmac.compare_digest` / `secrets.compare_digest`
+- **dépendances runtime : 0 vulnérabilité** (pip-audit)
+- rapports HTML : `html.escape(quote=True)` systématique (pas de XSS)
+- extraction : noms générés pour gzip/raw/manuel ; volume écrit borné par l'entrée
+- 0 `assert` en code production (bandit B101)
+
+### Acceptance evidence (this environment)
+
+```
+$ bandit -r src/firmstrike -c bandit.toml
+No issues identified.                                (exit 0)
+$ pip-audit
+No known vulnerabilities found
+$ pytest -q
+389 passed, 2 skipped                                (2 skips = gpg absent)
+# test zip-slip : membre '../evil.txt' → REJETÉ, rien hors out_dir, warning présent
+# test isolation : env_probe inprocess=True / subprocess=False (marker + FIRMSTRIKE_CONFIRM_KEY invisibles)
+# audit_licenses : 'bandit' ajouté à KNOWN_LICENSES (Apache-2.0) → PASS
+```
+
+- ruff + format (127 fichiers) + mypy strict (101 fichiers) + licence + bash -n verts ✓
+- version **0.14.0** (pyproject + fallback)

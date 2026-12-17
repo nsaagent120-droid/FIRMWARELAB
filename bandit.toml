@@ -1,0 +1,15 @@
+# Bandit configuration — FIRMSTRIKE security audit.
+# Run: .venv/bin/bandit -r src/firmstrike -c bandit.toml
+#
+# skips = *documented* dispositions (see SECURITY.md "Revue de sécurité"):
+#   B101 assert           — tests only (0 asserts in production code)
+#   B105 hardcoded passw. — false positives ('fs2.' prefix, '5.1' ETSI ref, ...)
+#   B404 import blacklist — subprocess import is the licence-isolation design
+#   B603 subprocess       — all calls are list-args, shell=False (never shell=True)
+#   B607 partial path     — tool names resolved via PATH by ToolsWrapper (intended)
+#   B112 try/except/cont  — scanner loops skip bad records on purpose
+# Everything else (B324 weak hashes, B305 ECB, path traversal, env leaks)
+# is fixed or annotated inline with justifications — keep this list short.
+[tool.bandit]
+exclude_dirs = ["src/firmstrike/tests", ".venv", "build", "dist", "__pycache__"]
+skips = ["B101", "B105", "B404", "B603", "B607", "B112"]

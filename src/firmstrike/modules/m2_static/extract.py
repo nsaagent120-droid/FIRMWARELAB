@@ -128,7 +128,36 @@ def validate_squashfs_superblock(data: bytes) -> SquashfsSuperblock | None:
     return None
 
 
-def _extract_cpio(data: bytes, offset: int, out_dir: Path) -> list[ExtractedFile]:
+def _safe_member_path(out_dir: Path, name: str) -> Path | None:
+    """Resolve an archive member inside ``out_dir`` (zip-slip guard).
+
+    Rejects absolute paths, drive letters, ``..`` components and any
+    path that would resolve outside the extraction root — a malicious
+    firmware must never write outside its work directory.
+    """
+    if not name or name.startswith("/") or name.startswith("\\"):
+        return None
+    if len(name) > 1 and name[1] == ":":
+        return None
+    normalized = name.replace("\\", "/")
+    if any(part in {"..", ""} for part in normalized.split("/")):
+        return None
+    root = out_dir.resolve()
+    target = (out_dir / normalized).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError:
+        return None
+    return target
+
+
+def _extract_cpio(
+    data: bytes,
+    offset: int,
+    out_dir: Path,
+    *,
+    warnings: list[str] | None = None,
+) -> list[ExtractedFile]:
     """Native newc/crc CPIO extraction (offline, no external tool)."""
     extracted: list[ExtractedFile] = []
     cursor = offset
@@ -150,20 +179,24 @@ def _extract_cpio(data: bytes, offset: int, out_dir: Path) -> list[ExtractedFile
         if data_start % 4:
             data_start += 4 - (data_start % 4)
         payload = data[data_start : data_start + filesize]
-        if mode & 0o170000 == 0o040000:  # directory
-            (out_dir / name).mkdir(parents=True, exist_ok=True)
-        elif mode & 0o170000 == 0o100000:  # regular file
-            target = out_dir / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(payload)
-            extracted.append(
-                ExtractedFile(
-                    path=str(target),
-                    offset=data_start,
-                    kind="cpio-file",
-                    size=len(payload),
+        if mode & 0o170000 in (0o040000, 0o100000):  # directory or regular file
+            safe = _safe_member_path(out_dir, name)
+            if safe is None:
+                if warnings is not None:
+                    warnings.append(f"cpio: rejected unsafe member path {name!r} (zip-slip guard)")
+            elif mode & 0o170000 == 0o040000:
+                safe.mkdir(parents=True, exist_ok=True)
+            else:
+                safe.parent.mkdir(parents=True, exist_ok=True)
+                safe.write_bytes(payload)
+                extracted.append(
+                    ExtractedFile(
+                        path=str(safe),
+                        offset=data_start,
+                        kind="cpio-file",
+                        size=len(payload),
+                    )
                 )
-            )
         next_cursor = data_start + filesize
         if next_cursor % 4:
             next_cursor += 4 - (next_cursor % 4)
@@ -233,7 +266,12 @@ def extract(
         if kind == "cpio-newc" or kind == "cpio-crc":
             if "cpio" in kinds_seen:
                 continue
-            files = _extract_cpio(data, offset, out_dir / f"cpio_{offset}")
+            files = _extract_cpio(
+                data,
+                offset,
+                out_dir / f"cpio_{offset}",
+                warnings=result.warnings,
+            )
             result.files.extend(files)
             kinds_seen.add("cpio")
             if result.method == "none":
