@@ -88,7 +88,10 @@ def _decrypt_cryptography(
         if algorithm.endswith("cbc"):
             decryptor = Cipher(algorithms.AES(key), modes.CBC(iv or b"\0" * 16)).decryptor()
         else:
-            decryptor = Cipher(algorithms.AES(key), modes.ECB()).decryptor()
+            # ECB is the *target* of analysis: firmware using it must be
+            # decryptable to assess/fix it; never a default mode (B305
+            # disposition documented in SECURITY.md).
+            decryptor = Cipher(algorithms.AES(key), modes.ECB()).decryptor()  # nosec
         return decryptor.update(ciphertext) + decryptor.finalize()
     except Exception:  # cryptography raises ValueError on bad params/padding
         return None
